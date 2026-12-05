@@ -7,33 +7,51 @@ const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}
 const pd = s => new Date(s + 'T00:00:00');
 const todayS = () => ds(new Date());
 const PAGES = [['today', 'Today'], ['planner', 'Planner'], ['calendar', 'Calendar'], ['notebook', 'Notebook'], ['fitness', 'Fitness'], ['budget', 'Budget']];
-const SUBS = [['day', 'Day & List'], ['weekly', 'Weekly'], ['goals', 'Goals'], ['habits', 'Habit Tracker'], ['bucket', 'Life Bucket List']];
+const SUBS = [['day', 'Day & List'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['goals', 'Goals'], ['habits', 'Habit Tracker'], ['bucket', 'Life Bucket List']];
 let sub = localStorage.getItem('plannerSub') || 'day';
 const LIFT = [['pushups', 'Push-ups'], ['pullups', 'Pull-ups'], ['squats', 'Squats'], ['situps', 'Sit-ups / L-Sits']];
 const DEF = {
-  tasks: {}, blocks: {}, wk: {}, habitDefs: [], hlog: {}, bucket: [], notes: [], goals: [], rem: [], hab: {}, mood: {}, fit: {}, custom: [],
+  tasks: {}, blocks: {}, wk: {}, plans: {}, habitDefs: [], hlog: {}, bucket: [], notes: [], goals: [], rem: [], hab: {}, mood: {}, fit: {}, custom: [],
   habits: { Morning: ['Morning routine', 'Review priorities'], Afternoon: ['Complete project'], Evening: ['Evening reflection', 'Plan tomorrow'] },
   supps: { 'Wake up': ['Water 16-20oz', 'Creatine 5g', 'Beet Root Powder', 'D3+K2 w/ Black Seed Oil', 'Fish Oil', 'Shilajit Blend', 'Burdock Root'], 'Pre workout': ['Gorilla Mode HydroPrime', 'Ashwagandha'], 'Before bed': ['Magnesium Glycinate', 'Ashwagandha'] },
   programStart: '2026-08-01'
 };
 let P = JSON.parse(JSON.stringify(DEF)), sel = todayS(), page = localStorage.getItem('plannerPage') || 'today', cal = new Date(), note = 0, timer;
 try { Object.assign(P, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+try { P.plans = JSON.parse(localStorage.getItem('plannerPlans') || '{}'); } catch (e) {}
 
 const syncOn = () => typeof useFirebaseSync !== 'undefined' && useFirebaseSync && typeof db !== 'undefined' && db;
 const ref = () => db.collection('households').doc('my-household').collection('data').doc('planner');
+const dirty = new Set();
+let sync = 'Local only';
+const setSync = s => { sync = s; const c = $('#syncChip'); if (c) c.textContent = s; };
+const planRef = id => db.collection('households').doc('my-household').collection('plans').doc(id);
+const plan = id => P.plans[id] || (P.plans[id] = {});
+const touch = id => { dirty.add(id); plan(id).updatedAt = Date.now(); };
 function save() {
-  localStorage.setItem(KEY, JSON.stringify(P));
-  clearTimeout(timer);
-  timer = setTimeout(async () => { try { if (syncOn()) await ref().set({ plannerData: P }); } catch (e) { console.warn('[planner] sync', e.message); } }, 600);
+  const { plans, ...rest } = P;
+  localStorage.setItem(KEY, JSON.stringify(rest)); localStorage.setItem('plannerPlans', JSON.stringify(plans));
+  setSync(syncOn() ? 'Saving…' : 'Local only'); clearTimeout(timer);
+  timer = setTimeout(async () => {
+    try { if (syncOn()) { await ref().set({ plannerData: rest }); for (const id of [...dirty]) { await planRef(id).set(P.plans[id]); dirty.delete(id); } setSync('Synced'); } }
+    catch (e) { console.warn('[planner] sync', e.message); setSync('Sync error · saved on this device'); }
+  }, 600);
 }
 async function pull() {
-  try { if (syncOn()) { const s = await ref().get(); if (s.exists && s.data().plannerData) { Object.assign(P, s.data().plannerData); localStorage.setItem(KEY, JSON.stringify(P)); } } } catch (e) { console.warn('[planner] load', e.message); }
+  try { if (syncOn()) {
+    const s = await ref().get();
+    if (s.exists && s.data().plannerData) { const { plans, ...r } = s.data().plannerData; Object.assign(P, r); }
+    const q = await db.collection('households').doc('my-household').collection('plans').get(), seen = new Set();
+    q.forEach(d => { seen.add(d.id); const r = d.data(), l = P.plans[d.id]; if (!l || (r.updatedAt || 0) > (l.updatedAt || 0)) P.plans[d.id] = r; else if ((l.updatedAt || 0) > (r.updatedAt || 0)) dirty.add(d.id); });
+    Object.keys(P.plans).forEach(id => { if (P.plans[id].updatedAt && !seen.has(id)) dirty.add(id); });
+    save();
+  } } catch (e) { console.warn('[planner] load', e.message); setSync('Sync error · saved on this device'); }
   render();
 }
 
 const path = p => p.split('.').map(x => x === '@' ? sel : x);
 const getp = p => path(p).reduce((o, k) => o?.[k], P);
-function setp(p, v) { const k = path(p); let o = P; for (let i = 0; i < k.length - 1; i++) o = o[k[i]] ?? (o[k[i]] = {}); o[k[k.length - 1]] = v; }
+function setp(p, v) { const k = path(p); if (k[0] === 'plans') touch(k[1]); let o = P; for (let i = 0; i < k.length - 1; i++) o = o[k[i]] ?? (o[k[i]] = {}); o[k[k.length - 1]] = v; }
 const tasks = () => P.tasks[sel] || (P.tasks[sel] = []);
 const fit = d => P.fit[d || sel] || {};
 const chk = (p, c) => `<input type="checkbox" data-p="${p}" data-r="1" ${getp(p) ? 'checked' : ''}${c || ''}>`;
@@ -42,6 +60,13 @@ const area = (p, ph, rows) => `<textarea data-p="${p}" rows="${rows || 3}" place
 const hDone = (h, d) => h.link ? (Object.values(P.fit[d]?.chk || {}).some(Boolean) || !!P.fit[d]?.done) : !!P.hlog[d]?.[h.id];
 const hStreak = h => { let n = 0, d = new Date(); if (!hDone(h, ds(d))) d.setDate(d.getDate() - 1); while (hDone(h, ds(d))) { n++; d.setDate(d.getDate() - 1); } return n; };
 const hPct = h => { let n = 0, d = new Date(); for (let i = 0; i < 30; i++) { if (hDone(h, ds(d))) n++; d.setDate(d.getDate() - 1); } return Math.round(n / 30 * 100); };
+const aget = (id, k) => { let o = plan(id); const ks = k.split('.'); ks.forEach((x, j) => { o = o[x] ?? (o[x] = j === ks.length - 1 ? [] : {}); }); return o; };
+const ycats = id => { const q = plan(id); return q.cats || (q.cats = [{ id: 'fin', n: 'Financial' }, { id: 'health', n: 'Health and Discipline' }, { id: 'career', n: 'Career and Business' }, { id: 'family', n: 'Family and Personal Development' }]); };
+const budget = (y, m) => { try { const d = JSON.parse(localStorage.getItem('homeBudgetData')), md = d.years?.[y]?.[m], s = l => (l || []).reduce((n, i) => n + (+i.hisAmount || 0) + (+i.herAmount || 0), 0); return { inc: s(md?.income), exp: s(md?.expenses), sav: (d.savingsGoals || []).reduce((n, g) => n + (+g.amount || 0), 0) }; } catch (e) { return { inc: 0, exp: 0, sav: 0 }; } };
+const dues = () => { const out = [], walk = (o, pid, pth) => { if (Array.isArray(o)) o.forEach((x, i) => walk(x, pid, pth + '.' + i)); else if (o && typeof o === 'object') { if (o.t && o.due && !o.x) out.push({ t: o.t, due: o.due, p: `plans.${pid}.${pth}.x` }); Object.entries(o).forEach(([k, v]) => { if (v && typeof v === 'object') walk(v, pid, pth ? pth + '.' + k : k); }); } }; Object.entries(P.plans).forEach(([id, q]) => walk(q, id, '')); return out.sort((a, b) => a.due.localeCompare(b.due)); };
+const plist = (id, k, ph, kind) => { const sk = k.replace(/\./g, '_'); return aget(id, k).map((t, i) => `<div class="pl-row">${chk(`plans.${id}.${k}.${i}.x`)}<input data-p="plans.${id}.${k}.${i}.t" value="${esc(t.t)}">${kind === 'date' ? `<input type="date" class="pl-date" data-p="plans.${id}.${k}.${i}.due" value="${t.due || ''}">` : ''}${kind === 'q' ? `<select class="pl-qs" data-p="plans.${id}.${k}.${i}.q">${['Q1', 'Q2', 'Q3', 'Q4'].map(x => `<option ${t.q === x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}<button class="pl-x" data-act="pdel" data-id="${id}" data-k="${k}" data-i="${i}">×</button></div>`).join('') + `<div class="pl-add"><input id="pa-${sk}" placeholder="${ph}">${kind === 'date' ? `<input id="pd-${sk}" type="date" class="pl-date">` : ''}${kind === 'q' ? `<select id="pd-${sk}" class="pl-qs"><option>Q1</option><option>Q2</option><option>Q3</option><option>Q4</option></select>` : ''}<button class="pl-btn" data-act="padd" data-id="${id}" data-k="${k}">Add</button></div>`; };
+const goalCard = (id, g, i) => { const items = [...(g.ms || []), ...(g.tasks || [])], auto = items.length ? Math.round(items.filter(x => x.x).length / items.length * 100) : null, pct = auto ?? (+g.pct || 0), b = `plans.${id}.goals.${i}`;
+  return `<div class="pl-card"><div class="pl-row">${txt(b + '.t', 'Goal title', 'pl-title')}<button class="pl-x" data-act="pdel" data-id="${id}" data-k="goals" data-i="${i}">×</button></div>${area(b + '.desc', 'Description', 2)}<div class="pl-two"><label>Deadline<input type="date" data-p="${b}.due" value="${g.due || ''}"></label><label>Priority<select data-p="${b}.pri">${['High', 'Medium', 'Low'].map(x => `<option ${g.pri === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div><label class="pl-lbl">Measurable target${txt(b + '.target', 'e.g. $10,000 saved')}</label>${auto === null ? `<label class="pl-lbl">Progress %<input type="number" min="0" max="100" data-p="${b}.pct" data-r="1" value="${+g.pct || 0}"></label>` : ''}<div class="pl-pct"><i><u style="width:${pct}%"></u></i><small>${pct}%${auto !== null ? ' from milestones and tasks' : ''}</small></div><h4>Milestones by quarter</h4>${plist(id, `goals.${i}.ms`, 'Add milestone', 'q')}<h4>Linked tasks</h4>${plist(id, `goals.${i}.tasks`, 'Add task', 'date')}<h4>Notes</h4>${area(b + '.notes', 'Notes', 2)}</div>`; };
 const label = d => pd(d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
 function progress() {
@@ -100,6 +125,46 @@ const V = {
         return `<div class="pl-card">${txt(`goals.${i}.n`, 'Goal name', 'pl-title')}<div class="pl-two"><label>Current<input type="number" data-p="goals.${i}.cur" data-r="1" value="${+g.cur || 0}"></label><label>Target<input type="number" data-p="goals.${i}.tgt" data-r="1" value="${+g.tgt || 0}"></label></div><div class="pl-pct"><i><u style="width:${p}%"></u></i><small>${p}%</small></div><button class="pl-x" data-act="delgoal" data-i="${i}">Remove</button></div>`; }).join('') || '<p class="pl-empty">No goals yet. Add one to track progress.</p>'}
       <div class="pl-card"><h3>Savings goals (Budget)</h3><b class="pl-big">$${sav.toFixed(2)}</b><p class="pl-link"><a href="#" data-act="go" data-v="budget">Manage in Budget</a></p></div></div>`;
   },
+  monthly() {
+    const d = pd(sel), y = d.getFullYear(), m = d.getMonth(), id = 'm-' + sel.slice(0, 7), n = new Date(y, m + 1, 0).getDate();
+    const days = Array.from({ length: n }, (_, i) => ds(new Date(y, m, i + 1))), q = plan(id);
+    const fd = days.filter(s => P.fit[s]?.done || Object.values(P.fit[s]?.chk || {}).some(Boolean)).length, wk = days.reduce((c, s) => c + Object.values(P.fit[s]?.chk || {}).filter(Boolean).length, 0);
+    const dh = P.habitDefs.filter(h => h.freq === 'daily'), hp = dh.length ? Math.round(dh.reduce((c, h) => c + days.filter(s => hDone(h, s)).length, 0) / (dh.length * n) * 100) + '%' : '—';
+    const tk = days.flatMap(s => P.tasks[s] || []), bd = budget(y, m);
+    const past = Object.keys(P.plans).filter(k => k.startsWith('m-') && k !== id && ['r1', 'r2', 'r3', 'r4', 'wins'].some(f => P.plans[k][f])).sort().reverse();
+    return `<div class="pl-bar"><button class="pl-btn" data-act="mon" data-v="-1">‹</button><h2>${d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h2><button class="pl-btn" data-act="mon" data-v="1">›</button></div>
+      <div class="pl-stats"><div><b>${fd}</b><small>Days trained</small></div><div><b>${wk}</b><small>Workouts logged</small></div><div><b>${hp}</b><small>Habit consistency</small></div></div>
+      <div class="pl-grid"><div class="pl-card"><h3>Financial progress</h3><div class="pl-row"><span>Income</span><b>$${bd.inc.toFixed(2)}</b></div><div class="pl-row"><span>Expenses</span><b>$${bd.exp.toFixed(2)}</b></div><div class="pl-row"><span>Left over</span><b>$${(bd.inc - bd.exp).toFixed(2)}</b></div><div class="pl-row"><span>Savings goals total</span><b>$${bd.sav.toFixed(2)}</b></div></div>
+      <div class="pl-card"><h3>Tasks</h3><b class="pl-big">${tk.filter(t => t.x).length}/${tk.length}</b><small>completed this month</small></div>
+      <div class="pl-card"><h3>Monthly accomplishments</h3>${area(`plans.${id}.wins`, 'Wins this month', 6)}</div></div>
+      <div class="pl-grid">${[['r1', 'What went right?'], ['r2', 'What went wrong?'], ['r3', 'What did I learn?'], ['r4', 'What will I change next month?']].map(([k, t]) => `<div class="pl-card"><h3>${t}</h3>${area(`plans.${id}.${k}`, '', 5)}</div>`).join('')}</div>
+      ${past.length ? `<div class="pl-card"><h3>Past reflections</h3><div class="pl-pills">${past.map(k => `<button data-act="sel" data-d="${k.slice(2)}-01">${pd(k.slice(2) + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</button>`).join('')}</div></div>` : ''}`;
+  },
+  quarterly() {
+    const y = pd(sel).getFullYear(), q = Math.floor(pd(sel).getMonth() / 3) + 1, id = `q-${y}-Q${q}`, yid = 'y-' + y, yd = P.plans[yid] || {}, p = plan(id);
+    const pulled = (yd.goals || []).flatMap((g, gi) => (g.ms || []).map((x, mi) => ({ ...x, g: g.t, p: `plans.${yid}.goals.${gi}.ms.${mi}.x` })).filter(x => x.q === 'Q' + q));
+    const items = [...(p.ms || []), ...(p.tasks || []), ...pulled], pct = items.length ? Math.round(items.filter(x => x.x).length / items.length * 100) : 0;
+    const sav = budget(y, 0).sav, tgt = +p.saveTarget || 0, sp = tgt > 0 ? Math.min(100, Math.round(sav / tgt * 100)) : 0;
+    const dl = [...(p.ms || []), ...(p.tasks || [])].filter(x => x.due && !x.x).sort((a, b) => a.due.localeCompare(b.due));
+    return `<div class="pl-bar"><div class="pl-pills">${[1, 2, 3, 4].map(n => `<button class="${n === q ? 'on' : ''}" data-act="qsel" data-v="${n}">Q${n}</button>`).join('')}</div><div class="pl-bar"><button class="pl-btn" data-act="yr" data-v="-1">‹</button><h2>${y}</h2><button class="pl-btn" data-act="yr" data-v="1">›</button></div></div>
+      <section class="pl-hero"><div><h2>Q${q} ${y}</h2><p>Progress across milestones, tasks and yearly-goal milestones.</p></div><div class="pl-pct"><b>${pct}%</b><small>Quarter progress</small><i><u style="width:${pct}%"></u></i></div></section>
+      <div class="pl-grid"><div class="pl-card"><h3>Primary objectives</h3>${area(`plans.${id}.obj`, 'What matters most this quarter', 5)}</div>
+      <div class="pl-card"><h3>Measurable goals</h3>${plist(id, 'goalsList', 'Add a measurable goal', '')}</div>
+      <div class="pl-card"><h3>Savings target</h3><label class="pl-lbl">Target total savings<input type="number" data-p="plans.${id}.saveTarget" data-r="1" value="${esc(p.saveTarget)}"></label><div class="pl-pct"><i><u style="width:${sp}%"></u></i><small>$${sav.toFixed(2)} saved across goals · ${sp}%</small></div></div>
+      <div class="pl-card"><h3>Milestones</h3>${plist(id, 'ms', 'Add milestone', 'date')}</div>
+      <div class="pl-card"><h3>Tasks</h3>${plist(id, 'tasks', 'Add task', 'date')}</div>
+      <div class="pl-card"><h3>From yearly goals</h3>${pulled.map(x => `<label class="pl-row">${chk(x.p)}<span class="${x.x ? 'done' : ''}">${esc(x.t)}</span><small>${esc(x.g)}</small></label>`).join('') || '<p class="pl-empty">Assign milestones to Q' + q + ' in Yearly goals.</p>'}</div>
+      <div class="pl-card"><h3>Deadlines</h3>${dl.map(x => `<div class="pl-row"><span>${esc(x.t)}</span><small>${x.due}</small></div>`).join('') || '<p class="pl-empty">Dated milestones and tasks appear here.</p>'}</div>
+      <div class="pl-card"><h3>Quarterly reflection</h3>${area(`plans.${id}.refl`, 'What worked, what did not, what changes', 6)}</div></div>`;
+  },
+  yearly() {
+    const y = pd(sel).getFullYear(), id = 'y-' + y, cats = ycats(id), goals = aget(id, 'goals'), ids = cats.map(c => c.id), orphan = goals.map((g, i) => [g, i]).filter(([g]) => !ids.includes(g.cat));
+    const sec = (c, name) => `<section class="pl-cat"><div class="pl-bar">${c ? txt(`plans.${id}.cats.${cats.indexOf(c)}.n`, 'Category name', 'pl-title') : `<h3>${name}</h3>`}<span>${c ? `<button class="pl-btn" data-act="addygoal" data-id="${id}" data-cat="${c.id}">Add goal</button> <button class="pl-x" data-act="pdel" data-id="${id}" data-k="cats" data-i="${cats.indexOf(c)}" title="Remove category">×</button>` : ''}</span></div><div class="pl-grid">${goals.map((g, i) => (c ? g.cat === c.id : !ids.includes(g.cat)) ? goalCard(id, g, i) : '').join('')}</div></section>`;
+    return `<div class="pl-bar"><button class="pl-btn" data-act="yr" data-v="-1">‹</button><h2>${y}</h2><button class="pl-btn" data-act="yr" data-v="1">›</button></div>
+      <div class="pl-grid">${[['y1', 'Who do I want to become?'], ['y2', 'What do I want to accomplish?'], ['y3', 'What must I leave behind?'], ['y4', 'What does success look like?']].map(([k, t]) => `<div class="pl-card"><h3>${t}</h3>${area(`plans.${id}.${k}`, '', 4)}</div>`).join('')}</div>
+      ${cats.map(c => sec(c)).join('')}${orphan.length ? sec(null, 'Uncategorized') : ''}
+      <div class="pl-card"><h3>Add a category</h3><div class="pl-add"><input id="nc" placeholder="Category name"><button class="pl-btn on" data-act="addcat" data-id="${id}">Add</button></div></div>`;
+  },
   weekly() {
     const d = pd(sel), mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
     const days = Array.from({ length: 7 }, (_, i) => { const x = new Date(mon); x.setDate(mon.getDate() + i); return ds(x); }), wk = days[0];
@@ -108,13 +173,14 @@ const V = {
     const lifts = days.reduce((n, s) => n + Object.values(P.fit[s]?.chk || {}).filter(Boolean).length, 0);
     const dh = P.habitDefs.filter(h => h.freq === 'daily'), hd = dh.reduce((n, h) => n + days.filter(s => hDone(h, s)).length, 0);
     const total = all.length + dh.length * 7, pct = total ? Math.round((all.length - open.length + hd) / total * 100) : 0;
-    const dn = s => pd(s).toLocaleDateString('en-US', { weekday: 'short' });
+    const dn = s => pd(s).toLocaleDateString('en-US', { weekday: 'short' }), dl = dues().filter(x => x.due <= days[6]);
     return `${weekStrip()}<section class="pl-hero"><div><h2>Week of ${pd(wk).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</h2>${txt(`wk.${wk}.focus`, 'Main weekly focus')}</div>
       <div class="pl-pct"><b>${pct}%</b><small>Weekly completion</small><i><u style="width:${pct}%"></u></i></div></section><div class="pl-grid">
       <div class="pl-card"><h3>Top three priorities</h3>${[0, 1, 2].map(i => txt(`wk.${wk}.top.${i}`, 'Priority ' + (i + 1))).join('')}</div>
       <div class="pl-card"><h3>Weekly tasks</h3>${all.map(t => `<label class="pl-row">${chk(`tasks.${t.s}.${t.i}.x`)}<span class="${t.x ? 'done' : ''}">${esc(t.t)}</span><small>${dn(t.s)}</small></label>`).join('') || '<p class="pl-empty">Add tasks in Day & List.</p>'}</div>
       <div class="pl-card"><h3>Fitness</h3><b class="pl-big">${gym}/7</b><small>days trained · ${lifts} workouts logged</small></div>
       <div class="pl-card"><h3>Outstanding</h3>${open.map(t => `<div class="pl-row"><span>${esc(t.t)}</span><small>${dn(t.s)}</small></div>`).join('') || '<p class="pl-empty">Nothing outstanding.</p>'}</div>
+      <div class="pl-card"><h3>Deadlines</h3>${dl.map(x => `<label class="pl-row">${chk(x.p)}<span>${esc(x.t)}</span><small>${x.due < days[0] ? 'Overdue · ' : ''}${x.due.slice(5)}</small></label>`).join('') || '<p class="pl-empty">No deadlines this week.</p>'}</div>
       <div class="pl-card"><h3>Accomplishments and wins</h3>${area(`wk.${wk}.wins`, 'What went well this week', 6)}</div></div>`;
   },
   habits() {
@@ -159,6 +225,7 @@ function render() {
   document.body.dataset.page = page;
   $('#pillNav').innerHTML = PAGES.map(([k, n]) => `<button class="${k === page ? 'on' : ''}" data-act="go" data-v="${k}">${n}</button>`).join('') +
     (page === 'planner' ? `<div class="pl-sub">${SUBS.map(([k, n]) => `<button class="${k === sub ? 'on' : ''}" data-act="go" data-v="${k}">${n}</button>`).join('')}</div>` : '');
+  $('#pillNav').insertAdjacentHTML('beforeend', `<span class="pl-sync" id="syncChip">${sync}</span>`);
   const R = $('#plannerRoot');
   if (page === 'budget') { R.innerHTML = ''; return; }
   const a = document.activeElement, id = a && a.id;
@@ -184,6 +251,13 @@ document.addEventListener('click', e => {
   else if (a === 'addgoal') { P.goals.push({ n: '', cur: 0, tgt: 0 }); save(); }
   else if (a === 'delgoal') { P.goals.splice(i, 1); save(); }
   else if (a === 'addw') { const v = $('#nw').value.trim(); if (!v) return; P.custom.push({ k: 'c' + Date.now(), n: v }); save(); }
+  else if (a === 'mon') { const d = pd(sel); d.setMonth(d.getMonth() + +b.dataset.v, 1); sel = ds(d); }
+  else if (a === 'yr') { const d = pd(sel); d.setFullYear(d.getFullYear() + +b.dataset.v); sel = ds(d); }
+  else if (a === 'qsel') sel = `${pd(sel).getFullYear()}-${String(3 * (+b.dataset.v - 1) + 1).padStart(2, '0')}-01`;
+  else if (a === 'padd') { const id = b.dataset.id, k = b.dataset.k, sk = k.replace(/\./g, '_'), v = $('#pa-' + sk).value.trim(); if (!v) return; const e = $('#pd-' + sk); aget(id, k).push({ t: v, x: false, ...(e ? (e.tagName === 'SELECT' ? { q: e.value } : { due: e.value }) : {}) }); touch(id); save(); }
+  else if (a === 'pdel') { aget(b.dataset.id, b.dataset.k).splice(i, 1); touch(b.dataset.id); save(); }
+  else if (a === 'addcat') { const v = $('#nc').value.trim(); if (!v) return; ycats(b.dataset.id).push({ id: 'c' + Date.now(), n: v }); touch(b.dataset.id); save(); }
+  else if (a === 'addygoal') { const id = b.dataset.id; aget(id, 'goals').push({ cat: b.dataset.cat, t: '', desc: '', due: '', pri: 'Medium', target: '', pct: 0, notes: '', ms: [], tasks: [] }); touch(id); save(); }
   else if (a === 'addhab') { const n = $('#hn').value.trim(); if (!n) return; P.habitDefs.push({ id: 'h' + Date.now(), n, freq: $('#hf').value, target: Math.min(7, Math.max(1, +$('#ht').value || 3)), link: $('#hl').checked ? 'workout' : '' }); save(); }
   else if (a === 'delhab') { P.habitDefs.splice(i, 1); save(); }
   else if (a === 'addb') { const n = $('#bn').value.trim(); if (!n) return; P.bucket.push({ n, cat: $('#bcat').value.trim() || 'Personal', date: $('#bd').value, pri: $('#bp').value, done: false, notes: '' }); save(); }
