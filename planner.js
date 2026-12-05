@@ -1,6 +1,7 @@
 // planner.js — planner pages layered on top of the budget app (app.js is unchanged).
 // Data: localStorage 'plannerData' + Firestore households/my-household/data/planner (when signed in).
 (() => {
+console.log('[planner] build 8: Apple Calendar export');
 const KEY = 'plannerData', $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -33,19 +34,21 @@ function save() {
   localStorage.setItem(KEY, JSON.stringify(rest)); localStorage.setItem('plannerPlans', JSON.stringify(plans));
   setSync(syncOn() ? 'Saving…' : 'Local only'); clearTimeout(timer);
   timer = setTimeout(async () => {
-    try { if (syncOn()) { await ref().set({ plannerData: rest }); for (const id of [...dirty]) { await planRef(id).set(P.plans[id]); dirty.delete(id); } setSync('Synced'); } }
-    catch (e) { console.warn('[planner] sync', e.message); setSync('Sync error · saved on this device'); }
+    let step = '';
+    try { if (syncOn()) { step = 'data/planner'; await ref().set({ plannerData: JSON.parse(JSON.stringify(rest)) }); for (const id of [...dirty]) { step = 'plans/' + id; await planRef(id).set(JSON.parse(JSON.stringify(P.plans[id]))); dirty.delete(id); } setSync('Synced'); } }
+    catch (e) { console.error('[planner] sync failed at', step, e.code, e.message); setSync(e.code === 'permission-denied' ? `Blocked by Firestore rules at ${step}` : `Sync error at ${step}: ${e.code || e.message}`); }
   }, 600);
 }
 async function pull() {
+  let step = 'data/planner';
   try { if (syncOn()) {
-    const s = await ref().get();
+    const s = await ref().get(); step = 'plans collection';
     if (s.exists && s.data().plannerData) { const { plans, ...r } = s.data().plannerData; Object.assign(P, r); }
     const q = await db.collection('households').doc('my-household').collection('plans').get(), seen = new Set();
     q.forEach(d => { seen.add(d.id); const r = d.data(), l = P.plans[d.id]; if (!l || (r.updatedAt || 0) > (l.updatedAt || 0)) P.plans[d.id] = r; else if ((l.updatedAt || 0) > (r.updatedAt || 0)) dirty.add(d.id); });
     Object.keys(P.plans).forEach(id => { if (P.plans[id].updatedAt && !seen.has(id)) dirty.add(id); });
     save();
-  } } catch (e) { console.warn('[planner] load', e.message); setSync('Sync error · saved on this device'); }
+  } } catch (e) { console.error('[planner] load failed at', step, e.code, e.message); setSync(e.code === 'permission-denied' ? `Blocked by Firestore rules at ${step}` : `Sync error at ${step}: ${e.code || e.message}`); }
   render();
 }
 
@@ -96,13 +99,37 @@ function progress() {
   return total ? Math.round(done / total * 100) : 0;
 }
 const taskList = () => `<div class="pl-add"><input id="nt" placeholder="Add a task"><button class="pl-btn" data-act="addtask">Add</button></div>` +
-  (tasks().map((t, i) => `<label class="pl-row">${chk(`tasks.@.${i}.x`)}<span class="${t.x ? 'done' : ''}">${esc(t.t)}</span><button class="pl-x" data-act="deltask" data-i="${i}">×</button></label>`).join('') || '<p class="pl-empty">No tasks yet. Add your first one.</p>');
+  (tasks().map((t, i) => `<label class="pl-row">${chk(`tasks.@.${i}.x`)}<span class="${t.x ? 'done' : ''}">${esc(t.t)}</span><button class="pl-x" data-act="icstask" data-i="${i}" title="Add to Apple Calendar">📅</button><button class="pl-x" data-act="deltask" data-i="${i}">×</button></label>`).join('') || '<p class="pl-empty">No tasks yet. Add your first one.</p>');
 
 function weekStrip() {
   const d = pd(sel), mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return `<div class="pl-week">` + Array.from({ length: 7 }, (_, i) => { const x = new Date(mon); x.setDate(mon.getDate() + i); const s = ds(x);
     return `<button class="pl-day ${s === sel ? 'on' : ''} ${s === todayS() ? 'now' : ''}" data-act="sel" data-d="${s}"><small>${x.toLocaleDateString('en-US', { weekday: 'short' })}</small>${x.getDate()}</button>`; }).join('') + `</div>`;
 }
+
+// ---- Apple Calendar: .ics files (open on iPhone/Mac and tap Add). Free, no sign-in.
+const icsEsc = t => String(t).replace(/[\;,]/g, '\\$&').replace(/\n/g, '\\n');
+const icsD = d => d.replace(/-/g, ''), icsT = t => t.replace(':', '') + '00';
+function makeIcs(evs) {
+  const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''), L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Life OS//EN', 'CALSCALE:GREGORIAN'];
+  evs.forEach((e, i) => {
+    L.push('BEGIN:VEVENT', `UID:${Date.now()}-${i}@lifeos`, `DTSTAMP:${now}`, `SUMMARY:${icsEsc(e.t)}`);
+    if (e.s) { L.push(`DTSTART:${icsD(e.d)}T${icsT(e.s)}`, `DTEND:${icsD(e.d)}T${icsT(e.e || e.s)}`); }
+    else { const n = new Date(e.d + 'T00:00:00'); n.setDate(n.getDate() + 1); L.push(`DTSTART;VALUE=DATE:${icsD(e.d)}`, `DTEND;VALUE=DATE:${icsD(ds(n))}`); }
+    if (e.a >= 0) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(e.t)}`, e.s ? `TRIGGER:-PT${e.a}M` : 'TRIGGER;RELATED=START:PT9H', 'END:VALARM');
+    L.push('END:VEVENT');
+  });
+  L.push('END:VCALENDAR'); return L.join('\r\n');
+}
+function dlIcs(name, evs) {
+  if (!evs.length) { amsg = 'Nothing to export.'; return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([makeIcs(evs)], { type: 'text/calendar' })); a.download = name + '.ics';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 8000); amsg = 'Downloaded. Open the file and tap Add to Calendar.';
+}
+let amsg = '';
+const appleCard = () => `<div class="pl-card"><h3>Add to Apple Calendar</h3><input id="ae-t" placeholder="Event title"><div class="pl-two three"><label>Date<input id="ae-d" type="date" value="${sel}"></label><label>Start<input id="ae-s" type="time"></label><label>End<input id="ae-e" type="time"></label></div>
+  <label class="pl-lbl">Reminder<select id="ae-a"><option value="0">At start</option><option value="10" selected>10 minutes before</option><option value="60">1 hour before</option><option value="1440">1 day before</option><option value="-1">None</option></select></label>
+  <small>Leave times empty for an all-day event (reminder at 9:00 AM).</small><div class="pl-add"><button class="pl-btn on" data-act="icsadd">Add to Apple Calendar</button><button class="pl-btn" data-act="icsweek">Export this week</button></div>${amsg ? `<p class="pl-empty">${esc(amsg)}</p>` : ''}</div>`;
 
 const V = {
   today() {
@@ -125,7 +152,7 @@ const V = {
     for (let d = 1; d <= n; d++) { const s = ds(new Date(y, m, d)), t = P.tasks[s] || [], f = P.fit[s];
       cells += `<button class="pl-cell ${s === sel ? 'on' : ''} ${s === todayS() ? 'now' : ''}" data-act="selgo" data-d="${s}"><b>${d}</b><span>${t.length ? `<em class="${t.every(x => x.x) ? 'ok' : ''}"></em>` : ''}${f?.done ? '<em class="ok"></em>' : ''}</span></button>`; }
     return `<div class="pl-bar"><button class="pl-btn" data-act="cal" data-v="-1">‹</button><h2>${cal.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h2><button class="pl-btn" data-act="cal" data-v="1">›</button></div>
-      <div class="pl-cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<small>${d}</small>`).join('')}${cells}</div>`;
+      <div class="pl-cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<small>${d}</small>`).join('')}${cells}</div><div class="pl-grid" style="margin-top:16px">${appleCard()}</div>`;
   },
   day() {
     return `${weekStrip()}<h2 class="pl-h">${label(sel)}</h2><div class="pl-grid">
@@ -297,6 +324,9 @@ document.addEventListener('click', e => {
   else if (a === 'addb') { const n = $('#bn').value.trim(); if (!n) return; P.bucket.push({ n, cat: $('#bcat').value.trim() || 'Personal', date: $('#bd').value, pri: $('#bp').value, done: false, notes: '' }); save(); }
   else if (a === 'bdone') { const x = P.bucket[i]; x.done = b.checked; x.doneOn = x.done ? todayS() : ''; save(); }
   else if (a === 'delb') { P.bucket.splice(i, 1); save(); }
+  else if (a === 'icstask') { const t = tasks()[i]; if (t) dlIcs('task', [{ t: t.t, d: sel, a: 0 }]); }
+  else if (a === 'icsadd') { const t = $('#ae-t').value.trim(), d = $('#ae-d').value; if (!t || !d) { amsg = 'Add a title and date.'; } else dlIcs('event', [{ t, d, s: $('#ae-s').value, e: $('#ae-e').value, a: +$('#ae-a').value }]); }
+  else if (a === 'icsweek') { const [a0, a1] = [ds(new Date(pd(sel).setDate(pd(sel).getDate() - ((pd(sel).getDay() + 6) % 7)))), '']; const days = Array.from({ length: 7 }, (_, k) => { const x = pd(a0); x.setDate(x.getDate() + k); return ds(x); }); const evs = days.flatMap(d => (P.tasks[d] || []).filter(t => !t.x).map(t => ({ t: t.t, d, a: 0 }))); dues().filter(x => days.includes(x.due)).forEach(x => evs.push({ t: x.t, d: x.due, a: 0 })); dlIcs('week-' + a0, evs); }
   else if (a === 'supp') { const f = P.fit[sel] || (P.fit[sel] = {}); f.sp = f.sp || {}; f.sp[b.dataset.k] = !f.sp[b.dataset.k]; save(); }
   render();
 });
