@@ -6,10 +6,12 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const pd = s => new Date(s + 'T00:00:00');
 const todayS = () => ds(new Date());
-const PAGES = [['today', 'Today'], ['calendar', 'Calendar'], ['day', 'Day & List'], ['notebook', 'Notebook'], ['goals', 'Goals'], ['fitness', 'Fitness'], ['budget', 'Budget']];
+const PAGES = [['today', 'Today'], ['planner', 'Planner'], ['calendar', 'Calendar'], ['notebook', 'Notebook'], ['fitness', 'Fitness'], ['budget', 'Budget']];
+const SUBS = [['day', 'Day & List'], ['weekly', 'Weekly'], ['goals', 'Goals'], ['habits', 'Habit Tracker'], ['bucket', 'Life Bucket List']];
+let sub = localStorage.getItem('plannerSub') || 'day';
 const LIFT = [['pushups', 'Push-ups'], ['pullups', 'Pull-ups'], ['squats', 'Squats'], ['situps', 'Sit-ups / L-Sits']];
 const DEF = {
-  tasks: {}, blocks: {}, notes: [], goals: [], rem: [], hab: {}, mood: {}, fit: {}, custom: [],
+  tasks: {}, blocks: {}, wk: {}, habitDefs: [], hlog: {}, bucket: [], notes: [], goals: [], rem: [], hab: {}, mood: {}, fit: {}, custom: [],
   habits: { Morning: ['Morning routine', 'Review priorities'], Afternoon: ['Complete project'], Evening: ['Evening reflection', 'Plan tomorrow'] },
   supps: { 'Wake up': ['Water 16-20oz', 'Creatine 5g', 'Beet Root Powder', 'D3+K2 w/ Black Seed Oil', 'Fish Oil', 'Shilajit Blend', 'Burdock Root'], 'Pre workout': ['Gorilla Mode HydroPrime', 'Ashwagandha'], 'Before bed': ['Magnesium Glycinate', 'Ashwagandha'] },
   programStart: '2026-08-01'
@@ -37,6 +39,9 @@ const fit = d => P.fit[d || sel] || {};
 const chk = (p, c) => `<input type="checkbox" data-p="${p}" data-r="1" ${getp(p) ? 'checked' : ''}${c || ''}>`;
 const txt = (p, ph, cls) => `<input class="${cls || ''}" data-p="${p}" placeholder="${ph || ''}" value="${esc(getp(p))}">`;
 const area = (p, ph, rows) => `<textarea data-p="${p}" rows="${rows || 3}" placeholder="${ph || ''}">${esc(getp(p))}</textarea>`;
+const hDone = (h, d) => h.link ? (Object.values(P.fit[d]?.chk || {}).some(Boolean) || !!P.fit[d]?.done) : !!P.hlog[d]?.[h.id];
+const hStreak = h => { let n = 0, d = new Date(); if (!hDone(h, ds(d))) d.setDate(d.getDate() - 1); while (hDone(h, ds(d))) { n++; d.setDate(d.getDate() - 1); } return n; };
+const hPct = h => { let n = 0, d = new Date(); for (let i = 0; i < 30; i++) { if (hDone(h, ds(d))) n++; d.setDate(d.getDate() - 1); } return Math.round(n / 30 * 100); };
 const label = d => pd(d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
 function progress() {
@@ -95,6 +100,41 @@ const V = {
         return `<div class="pl-card">${txt(`goals.${i}.n`, 'Goal name', 'pl-title')}<div class="pl-two"><label>Current<input type="number" data-p="goals.${i}.cur" data-r="1" value="${+g.cur || 0}"></label><label>Target<input type="number" data-p="goals.${i}.tgt" data-r="1" value="${+g.tgt || 0}"></label></div><div class="pl-pct"><i><u style="width:${p}%"></u></i><small>${p}%</small></div><button class="pl-x" data-act="delgoal" data-i="${i}">Remove</button></div>`; }).join('') || '<p class="pl-empty">No goals yet. Add one to track progress.</p>'}
       <div class="pl-card"><h3>Savings goals (Budget)</h3><b class="pl-big">$${sav.toFixed(2)}</b><p class="pl-link"><a href="#" data-act="go" data-v="budget">Manage in Budget</a></p></div></div>`;
   },
+  weekly() {
+    const d = pd(sel), mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const days = Array.from({ length: 7 }, (_, i) => { const x = new Date(mon); x.setDate(mon.getDate() + i); return ds(x); }), wk = days[0];
+    const all = days.flatMap(s => (P.tasks[s] || []).map((t, i) => ({ ...t, s, i }))), open = all.filter(t => !t.x);
+    const gym = days.filter(s => Object.values(P.fit[s]?.chk || {}).some(Boolean) || P.fit[s]?.done).length;
+    const lifts = days.reduce((n, s) => n + Object.values(P.fit[s]?.chk || {}).filter(Boolean).length, 0);
+    const dh = P.habitDefs.filter(h => h.freq === 'daily'), hd = dh.reduce((n, h) => n + days.filter(s => hDone(h, s)).length, 0);
+    const total = all.length + dh.length * 7, pct = total ? Math.round((all.length - open.length + hd) / total * 100) : 0;
+    const dn = s => pd(s).toLocaleDateString('en-US', { weekday: 'short' });
+    return `${weekStrip()}<section class="pl-hero"><div><h2>Week of ${pd(wk).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</h2>${txt(`wk.${wk}.focus`, 'Main weekly focus')}</div>
+      <div class="pl-pct"><b>${pct}%</b><small>Weekly completion</small><i><u style="width:${pct}%"></u></i></div></section><div class="pl-grid">
+      <div class="pl-card"><h3>Top three priorities</h3>${[0, 1, 2].map(i => txt(`wk.${wk}.top.${i}`, 'Priority ' + (i + 1))).join('')}</div>
+      <div class="pl-card"><h3>Weekly tasks</h3>${all.map(t => `<label class="pl-row">${chk(`tasks.${t.s}.${t.i}.x`)}<span class="${t.x ? 'done' : ''}">${esc(t.t)}</span><small>${dn(t.s)}</small></label>`).join('') || '<p class="pl-empty">Add tasks in Day & List.</p>'}</div>
+      <div class="pl-card"><h3>Fitness</h3><b class="pl-big">${gym}/7</b><small>days trained · ${lifts} workouts logged</small></div>
+      <div class="pl-card"><h3>Outstanding</h3>${open.map(t => `<div class="pl-row"><span>${esc(t.t)}</span><small>${dn(t.s)}</small></div>`).join('') || '<p class="pl-empty">Nothing outstanding.</p>'}</div>
+      <div class="pl-card"><h3>Accomplishments and wins</h3>${area(`wk.${wk}.wins`, 'What went well this week', 6)}</div></div>`;
+  },
+  habits() {
+    const y = pd(sel).getFullYear(), m = pd(sel).getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate();
+    const dh = P.habitDefs.filter(h => h.freq === 'daily'), wkDays = Array.from({ length: 7 }, (_, i) => { const x = pd(sel); x.setDate(x.getDate() - ((x.getDay() + 6) % 7) + i); return ds(x); });
+    let cells = '<i></i>'.repeat(first);
+    for (let d = 1; d <= n; d++) { const s = ds(new Date(y, m, d)), a = dh.length ? dh.filter(h => hDone(h, s)).length / dh.length : 0;
+      cells += `<button class="pl-cell pl-heat" style="background:rgba(95,125,85,${(a * 0.85).toFixed(2)})" data-act="sel" data-d="${s}" title="${s}"><b>${d}</b></button>`; }
+    return `${weekStrip()}<div class="pl-grid"><div class="pl-card" style="grid-column:span 2"><h3>Habits for ${label(sel)}</h3>
+      ${P.habitDefs.map((h, i) => { const wc = wkDays.filter(s => hDone(h, s)).length;
+        return `<div class="pl-row">${h.link ? `<input type="checkbox" disabled ${hDone(h, sel) ? 'checked' : ''}>` : chk(`hlog.@.${h.id}`)}<span>${esc(h.n)}${h.link ? ' <small>auto from fitness</small>' : ''}</span><small>${h.freq === 'daily' ? `${hStreak(h)} day streak · ${hPct(h)}% / 30d` : `${wc}/${h.target} this week`}</small><button class="pl-x" data-act="delhab" data-i="${i}">×</button></div>`; }).join('') || '<p class="pl-empty">No habits yet. Add one below.</p>'}
+      <div class="pl-add"><input id="hn" placeholder="New habit"><select id="hf"><option value="daily">Daily</option><option value="weekly">Weekly</option></select><input id="ht" type="number" min="1" max="7" value="3" title="Weekly target" style="width:70px"><label class="pl-chk"><input type="checkbox" id="hl"> Auto from workouts</label><button class="pl-btn on" data-act="addhab">Add</button></div></div>
+      <div class="pl-card"><h3>${pd(sel).toLocaleDateString('en-US', { month: 'long' })} consistency</h3><div class="pl-cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<small>${d}</small>`).join('')}${cells}</div></div></div>`;
+  },
+  bucket() {
+    const cats = [...new Set(['Travel', 'Experiences', 'Career', 'Family', 'Personal', ...P.bucket.map(b => b.cat).filter(Boolean)])];
+    return `<datalist id="bc">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist><div class="pl-bar"><h2>Life bucket list</h2><small>${P.bucket.filter(b => b.done).length} of ${P.bucket.length} done</small></div>
+      <div class="pl-card"><div class="pl-add"><input id="bn" placeholder="Something to do in your life"><input id="bcat" list="bc" placeholder="Category"><input id="bd" type="date"><select id="bp"><option>High</option><option>Medium</option><option>Low</option></select><button class="pl-btn on" data-act="addb">Add</button></div></div>
+      <div class="pl-grid">${cats.filter(c => P.bucket.some(b => b.cat === c)).map(c => `<div class="pl-card"><h3>${esc(c)}</h3>${P.bucket.map((b, i) => b.cat !== c ? '' : `<div class="pl-row" style="flex-wrap:wrap"><input type="checkbox" ${b.done ? 'checked' : ''} data-act="bdone" data-i="${i}"><span class="${b.done ? 'done' : ''}">${esc(b.n)}</span><small>${b.done ? 'Done ' + (b.doneOn || '') : (b.date || '') + ' · ' + b.pri}</small><button class="pl-x" data-act="delb" data-i="${i}">×</button>${txt(`bucket.${i}.notes`, 'Notes')}</div>`).join('')}</div>`).join('') || '<p class="pl-empty">Add your first lifetime goal.</p>'}</div>`;
+  },
   fitness() {
     const f = fit(), done = Object.keys(P.fit).filter(d => P.fit[d].done).sort();
     let cur = 0, d = new Date(); if (!P.fit[todayS()]?.done) d.setDate(d.getDate() - 1);
@@ -115,20 +155,23 @@ const V = {
 
 function render() {
   document.body.dataset.page = page;
-  $('#pillNav').innerHTML = PAGES.map(([k, n]) => `<button class="${k === page ? 'on' : ''}" data-act="go" data-v="${k}">${n}</button>`).join('');
+  if (SUBS.some(s => s[0] === page)) { sub = page; page = 'planner'; }
+  document.body.dataset.page = page;
+  $('#pillNav').innerHTML = PAGES.map(([k, n]) => `<button class="${k === page ? 'on' : ''}" data-act="go" data-v="${k}">${n}</button>`).join('') +
+    (page === 'planner' ? `<div class="pl-sub">${SUBS.map(([k, n]) => `<button class="${k === sub ? 'on' : ''}" data-act="go" data-v="${k}">${n}</button>`).join('')}</div>` : '');
   const R = $('#plannerRoot');
   if (page === 'budget') { R.innerHTML = ''; return; }
   const a = document.activeElement, id = a && a.id;
-  R.innerHTML = `<div class="pl-page">${V[page]()}</div>`;
+  R.innerHTML = `<div class="pl-page">${V[page === 'planner' ? sub : page]()}</div>`;
   if (id && $('#' + id)) $('#' + id).focus();
 }
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, i = +b.dataset.i; e.preventDefault();
-  if (a === 'go') { page = b.dataset.v; localStorage.setItem('plannerPage', page); }
+  if (a === 'go') { page = b.dataset.v; if (SUBS.some(s => s[0] === page)) { sub = page; page = 'planner'; } localStorage.setItem('plannerPage', page); localStorage.setItem('plannerSub', sub); }
   else if (a === 'sel') sel = b.dataset.d;
-  else if (a === 'selgo') { sel = b.dataset.d; page = 'day'; }
+  else if (a === 'selgo') { sel = b.dataset.d; page = 'planner'; sub = 'day'; }
   else if (a === 'cal') cal = new Date(cal.getFullYear(), cal.getMonth() + +b.dataset.v, 1);
   else if (a === 'addtask') { const v = $('#nt').value.trim(); if (!v) return; tasks().push({ t: v, x: false }); save(); }
   else if (a === 'deltask') { tasks().splice(i, 1); save(); }
@@ -141,11 +184,16 @@ document.addEventListener('click', e => {
   else if (a === 'addgoal') { P.goals.push({ n: '', cur: 0, tgt: 0 }); save(); }
   else if (a === 'delgoal') { P.goals.splice(i, 1); save(); }
   else if (a === 'addw') { const v = $('#nw').value.trim(); if (!v) return; P.custom.push({ k: 'c' + Date.now(), n: v }); save(); }
+  else if (a === 'addhab') { const n = $('#hn').value.trim(); if (!n) return; P.habitDefs.push({ id: 'h' + Date.now(), n, freq: $('#hf').value, target: Math.min(7, Math.max(1, +$('#ht').value || 3)), link: $('#hl').checked ? 'workout' : '' }); save(); }
+  else if (a === 'delhab') { P.habitDefs.splice(i, 1); save(); }
+  else if (a === 'addb') { const n = $('#bn').value.trim(); if (!n) return; P.bucket.push({ n, cat: $('#bcat').value.trim() || 'Personal', date: $('#bd').value, pri: $('#bp').value, done: false, notes: '' }); save(); }
+  else if (a === 'bdone') { const x = P.bucket[i]; x.done = b.checked; x.doneOn = x.done ? todayS() : ''; save(); }
+  else if (a === 'delb') { P.bucket.splice(i, 1); save(); }
   else if (a === 'supp') { const f = P.fit[sel] || (P.fit[sel] = {}); f.sp = f.sp || {}; f.sp[b.dataset.k] = !f.sp[b.dataset.k]; save(); }
   render();
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && ['nt', 'nr', 'nw'].includes(e.target.id)) $({ nt: '[data-act=addtask]', nr: '[data-act=addrem]', nw: '[data-act=addw]' }[e.target.id]).click();
+  if (e.key === 'Enter' && ['nt', 'nr', 'nw', 'hn', 'bn'].includes(e.target.id)) $({ nt: '[data-act=addtask]', nr: '[data-act=addrem]', nw: '[data-act=addw]', hn: '[data-act=addhab]', bn: '[data-act=addb]' }[e.target.id]).click();
 });
 function onEdit(e) {
   const p = e.target.dataset?.p; if (!p) return;
