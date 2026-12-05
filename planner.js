@@ -1,7 +1,7 @@
 // planner.js — planner pages layered on top of the budget app (app.js is unchanged).
 // Data: localStorage 'plannerData' + Firestore households/my-household/data/planner (when signed in).
 (() => {
-console.log('[planner] build 11: Apple Calendar export + Telegram bot');
+console.log('[planner] build 14: Theme customizer + Apple Calendar export + Telegram bot');
 const KEY = 'plannerData', $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -50,6 +50,7 @@ async function pull() {
     if (P.bot && P.bot.url) { bot = P.bot; }
     save();
   } } catch (e) { console.error('[planner] load failed at', step, e.code, e.message); setSync(e.code === 'permission-denied' ? `Blocked by Firestore rules at ${step}` : `Sync error at ${step}: ${e.code || e.message}`); }
+  applyTheme();
   render();
 }
 
@@ -169,6 +170,65 @@ const botCard = () => `<div class="pl-card"><h3>Telegram reminders</h3>
   <div class="pl-two"><label>Morning briefing${hsel('bm', bcfg.morning, false)}</label><label>Midday check-in${hsel('bc', bcfg.checkin, true)}</label><label>Evening wrap-up${hsel('be', bcfg.evening, true)}</label><label>Sunday weekly summary${hsel('bw', bcfg.weekly, true)}</label></div>
   <div class="pl-add"><button class="pl-btn on" data-act="botsave">Save and sync</button><button class="pl-btn" data-act="bottest">Send test</button></div>${bmsg2 ? `<p class="pl-empty">${esc(bmsg2)}</p>` : ''}
   <h4>Recent activity</h4>${blog.slice(0, 8).map(l => `<div class="pl-row"><span>${esc(String(l.m).slice(0, 90))}</span><small>${l.d === 'in' ? 'You' : 'Bot'}</small></div>`).join('') || '<p class="pl-empty">No activity yet.</p>'}</div>`;
+
+// ---- Theme customizer: color wheel (native picker), presets, auto-contrast text. Saved per light/dark mode.
+const TKEYS = [['bg', 'Background'], ['card', 'Cards'], ['pill', 'Buttons and active tabs'], ['accent', 'Highlights'], ['text', 'Text']];
+const hexOk = h => /^#[0-9a-f]{6}$/i.test(h);
+const hx = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const toHex = a => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const mixc = (a, b, t) => { const x = hx(a), y = hx(b); return toHex(x.map((v, i) => v + (y[i] - v) * t)); };
+const lumi = h => { const [r, g, b] = hx(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * r + .7152 * g + .0722 * b; };
+const onC = h => lumi(h) > .45 ? '#191919' : '#ffffff';
+const TVARS = ['--bg-primary', '--bg-secondary', '--bg-tertiary', '--text-primary', '--text-secondary', '--text-muted', '--border-color', '--primary-color', '--pill-bg', '--pill-fg', '--accent-color', '--on-accent'];
+const PRESETS = [['Forest', { bg: '#dfe7dc', card: '#f3f7f0', pill: '#2f5d3a', accent: '#9bbf8a' }], ['Ocean', { bg: '#dbe7ef', card: '#f2f8fc', pill: '#16456b', accent: '#7fb2d6' }], ['Sunset', { bg: '#f1ded3', card: '#fbf3ee', pill: '#b4442a', accent: '#e8a06b' }], ['Rose', { bg: '#efdfe3', card: '#faf2f4', pill: '#8c2f4d', accent: '#d99aae' }], ['Midnight', { bg: '#10131a', card: '#1a1f2b', pill: '#7aa2ff', accent: '#33425f' }], ['Mono', { bg: '#ececec', card: '#ffffff', pill: '#111111', accent: '#bdbdbd' }]];
+const tmode = () => document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+const tcur = () => P.theme && P.theme[tmode()];
+function applyTheme() {
+  const st = document.documentElement.style, t = tcur(); TVARS.forEach(v => st.removeProperty(v)); if (!t || !hexOk(t.bg) || !hexOk(t.card) || !hexOk(t.pill) || !hexOk(t.accent)) return;
+  const text = hexOk(t.text || '') ? t.text : (lumi(t.card) > .45 ? '#191919' : '#f4f1ec');
+  const set = (k, v) => st.setProperty(k, v);
+  set('--bg-primary', t.bg); set('--bg-secondary', t.card); set('--bg-tertiary', mixc(t.card, text, .06)); set('--text-primary', text); set('--text-secondary', mixc(text, t.card, .18)); set('--text-muted', mixc(text, t.card, .45)); set('--border-color', mixc(t.card, text, .15));
+  set('--primary-color', t.pill); set('--pill-bg', t.pill); set('--pill-fg', onC(t.pill)); set('--accent-color', t.accent); set('--on-accent', onC(t.accent));
+}
+function tseed() {
+  const st = document.documentElement.style, held = TVARS.map(v => [v, st.getPropertyValue(v)]); TVARS.forEach(v => st.removeProperty(v));
+  const cs = getComputedStyle(document.documentElement), g = (v, d) => { const x = (cs.getPropertyValue(v) || '').trim(); return hexOk(x) ? x : d; };
+  const o = { bg: g('--bg-primary', '#E7E1D8'), card: g('--bg-secondary', '#F8F6F1'), pill: g('--pill-bg', '#191919'), accent: g('--accent-color', '#A7B49C'), text: null };
+  held.forEach(([v, x]) => { if (x) st.setProperty(v, x); }); return o;
+}
+function tset(k, val) { const m = tmode(); P.theme = P.theme || {}; if (!P.theme[m]) P.theme[m] = tseed(); P.theme[m][k] = val; applyTheme(); save(); }
+function themePanel(open) {
+  let el = document.getElementById('plTheme');
+  if (open === false) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'plTheme'; el.className = 'pl-theme'; document.body.appendChild(el); }
+  const t = tcur() || tseed(), m = tmode(), auto = !(tcur() && hexOk(tcur().text || '')), cs = getComputedStyle(document.documentElement);
+  const val = k => k === 'text' ? (hexOk(cs.getPropertyValue('--text-primary').trim()) ? cs.getPropertyValue('--text-primary').trim() : '#191919') : t[k];
+  el.innerHTML = `<h3>Customize colors</h3><small>Editing ${m} mode. Press the ${m === 'dark' ? 'Light' : 'Dark'} Mode button to style the other one separately.</small>
+    <h4>Pick any color</h4>${TKEYS.map(([k, n]) => `<div class="pl-trow"><span>${n}</span>${k === 'text' ? `<label><input type="checkbox" data-tauto ${auto ? 'checked' : ''}>Auto</label>` : ''}<input type="color" data-tk="${k}" value="${val(k)}"><input type="text" data-tkh="${k}" value="${val(k)}" maxlength="7" spellcheck="false"></div>`).join('')}
+    <h4>Presets</h4><div class="pl-tpre">${PRESETS.map(([n, c], i) => `<button class="pl-btn" data-tp="${i}"><i style="background:${c.pill}"></i>${n}</button>`).join('')}</div>
+    <div class="pl-tfoot"><button class="pl-btn" data-tres="1">Reset ${m}</button><button class="pl-btn" data-tres="all">Reset all</button><button class="pl-btn on" data-tclose="1">Done</button></div>`;
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#themeBtn')) { e.preventDefault(); const el = document.getElementById('plTheme'); themePanel(!el); return; }
+  const el = document.getElementById('plTheme'); if (!el) return;
+  if (!el.contains(e.target)) { return; }
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.tp !== undefined) { const c = PRESETS[+b.dataset.tp][1]; P.theme = P.theme || {}; P.theme[tmode()] = { ...c, text: null }; applyTheme(); save(); themePanel(); }
+  else if (b.dataset.tres) { if (b.dataset.tres === 'all') P.theme = {}; else if (P.theme) P.theme[tmode()] = null; applyTheme(); save(); themePanel(); }
+  else if (b.dataset.tclose) themePanel(false);
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset && e.target.dataset.tk; if (!k) return;
+  tset(k, e.target.value); const h = document.querySelector(`[data-tkh="${k}"]`); if (h) h.value = e.target.value;
+  if (k === 'text') { const a = document.querySelector('[data-tauto]'); if (a) a.checked = false; }
+});
+document.addEventListener('change', e => {
+  const t = e.target, k = t.dataset && t.dataset.tkh;
+  if (k) { let v = t.value.trim(); if (v && v[0] !== '#') v = '#' + v; if (hexOk(v)) { tset(k, v.toLowerCase()); const c = document.querySelector(`[data-tk="${k}"]`); if (c) c.value = v.toLowerCase(); t.value = v.toLowerCase(); if (k === 'text') { const a = document.querySelector('[data-tauto]'); if (a) a.checked = false; } } else { const c = document.querySelector(`[data-tk="${k}"]`); t.value = c ? c.value : ''; } }
+  else if (t.dataset && t.dataset.tauto !== undefined) { if (t.checked) { if (tcur()) { tcur().text = null; applyTheme(); save(); themePanel(); } } else { const c = document.querySelector('[data-tk="text"]'); tset('text', c ? c.value : '#191919'); } }
+});
+try { new MutationObserver(() => { applyTheme(); if (document.getElementById('plTheme')) themePanel(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); } catch (e) {}
+applyTheme();
 
 const V = {
   today() {
