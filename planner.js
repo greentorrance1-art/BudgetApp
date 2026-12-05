@@ -7,11 +7,11 @@ const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}
 const pd = s => new Date(s + 'T00:00:00');
 const todayS = () => ds(new Date());
 const PAGES = [['today', 'Today'], ['planner', 'Planner'], ['calendar', 'Calendar'], ['notebook', 'Notebook'], ['fitness', 'Fitness'], ['budget', 'Budget']];
-const SUBS = [['day', 'Day & List'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['goals', 'Goals'], ['habits', 'Habit Tracker'], ['bucket', 'Life Bucket List']];
+const SUBS = [['day', 'Day & List'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['goals', 'Goals'], ['habits', 'Habit Tracker'], ['reading', 'Reading'], ['bucket', 'Life Bucket List']];
 let sub = localStorage.getItem('plannerSub') || 'day';
 const LIFT = [['pushups', 'Push-ups'], ['pullups', 'Pull-ups'], ['squats', 'Squats'], ['situps', 'Sit-ups / L-Sits']];
 const DEF = {
-  tasks: {}, blocks: {}, wk: {}, plans: {}, habitDefs: [], hlog: {}, bucket: [], notes: [], goals: [], rem: [], hab: {}, mood: {}, fit: {}, custom: [],
+  tasks: {}, blocks: {}, wk: {}, plans: {}, books: [], rlog: {}, habitDefs: [], hlog: {}, bucket: [], notes: [], goals: [], rem: [], hab: {}, mood: {}, fit: {}, custom: [],
   habits: { Morning: ['Morning routine', 'Review priorities'], Afternoon: ['Complete project'], Evening: ['Evening reflection', 'Plan tomorrow'] },
   supps: { 'Wake up': ['Water 16-20oz', 'Creatine 5g', 'Beet Root Powder', 'D3+K2 w/ Black Seed Oil', 'Fish Oil', 'Shilajit Blend', 'Burdock Root'], 'Pre workout': ['Gorilla Mode HydroPrime', 'Ashwagandha'], 'Before bed': ['Magnesium Glycinate', 'Ashwagandha'] },
   programStart: '2026-08-01'
@@ -67,6 +67,25 @@ const dues = () => { const out = [], walk = (o, pid, pth) => { if (Array.isArray
 const plist = (id, k, ph, kind) => { const sk = k.replace(/\./g, '_'); return aget(id, k).map((t, i) => `<div class="pl-row">${chk(`plans.${id}.${k}.${i}.x`)}<input data-p="plans.${id}.${k}.${i}.t" value="${esc(t.t)}">${kind === 'date' ? `<input type="date" class="pl-date" data-p="plans.${id}.${k}.${i}.due" value="${t.due || ''}">` : ''}${kind === 'q' ? `<select class="pl-qs" data-p="plans.${id}.${k}.${i}.q">${['Q1', 'Q2', 'Q3', 'Q4'].map(x => `<option ${t.q === x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}<button class="pl-x" data-act="pdel" data-id="${id}" data-k="${k}" data-i="${i}">×</button></div>`).join('') + `<div class="pl-add"><input id="pa-${sk}" placeholder="${ph}">${kind === 'date' ? `<input id="pd-${sk}" type="date" class="pl-date">` : ''}${kind === 'q' ? `<select id="pd-${sk}" class="pl-qs"><option>Q1</option><option>Q2</option><option>Q3</option><option>Q4</option></select>` : ''}<button class="pl-btn" data-act="padd" data-id="${id}" data-k="${k}">Add</button></div>`; };
 const goalCard = (id, g, i) => { const items = [...(g.ms || []), ...(g.tasks || [])], auto = items.length ? Math.round(items.filter(x => x.x).length / items.length * 100) : null, pct = auto ?? (+g.pct || 0), b = `plans.${id}.goals.${i}`;
   return `<div class="pl-card"><div class="pl-row">${txt(b + '.t', 'Goal title', 'pl-title')}<button class="pl-x" data-act="pdel" data-id="${id}" data-k="goals" data-i="${i}">×</button></div>${area(b + '.desc', 'Description', 2)}<div class="pl-two"><label>Deadline<input type="date" data-p="${b}.due" value="${g.due || ''}"></label><label>Priority<select data-p="${b}.pri">${['High', 'Medium', 'Low'].map(x => `<option ${g.pri === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div><label class="pl-lbl">Measurable target${txt(b + '.target', 'e.g. $10,000 saved')}</label>${auto === null ? `<label class="pl-lbl">Progress %<input type="number" min="0" max="100" data-p="${b}.pct" data-r="1" value="${+g.pct || 0}"></label>` : ''}<div class="pl-pct"><i><u style="width:${pct}%"></u></i><small>${pct}%${auto !== null ? ' from milestones and tasks' : ''}</small></div><h4>Milestones by quarter</h4>${plist(id, `goals.${i}.ms`, 'Add milestone', 'q')}<h4>Linked tasks</h4>${plist(id, `goals.${i}.tasks`, 'Add task', 'date')}<h4>Notes</h4>${area(b + '.notes', 'Notes', 2)}</div>`; };
+let bq = '', bres = [], bmsg = '';
+const bstat = s => P.books.filter(b => b.status === s);
+const pagesIn = days => days.reduce((n, s) => n + (+P.rlog[s] || 0), 0);
+async function bsearch() {
+  if (!bq.trim()) return; bmsg = 'Searching…'; bres = []; render();
+  try {
+    const r = await fetch('https://openlibrary.org/search.json?limit=8&fields=key,title,author_name,number_of_pages_median,cover_i,first_publish_year&q=' + encodeURIComponent(bq));
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    bres = (j.docs || []).map(d => ({ title: d.title, authors: (d.author_name || []).slice(0, 2).join(', '), pages: d.number_of_pages_median || 0, year: d.first_publish_year || '', cover: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-S.jpg` : '' }));
+    bmsg = bres.length ? '' : 'No matches. Try the title and author, or add it manually below.';
+  } catch (e) { bmsg = 'Search unavailable right now. Add the book manually below.'; }
+  render();
+}
+const bookRow = (b, i) => { const p = `books.${i}`, pct = b.pages > 0 ? Math.min(100, Math.round((+b.read || 0) / b.pages * 100)) : 0;
+  return `<div class="pl-bookcard"><div class="pl-book">${b.cover ? `<img src="${esc(b.cover)}" alt="">` : '<i></i>'}<div><b>${esc(b.title)}</b><small>${esc(b.authors)}</small></div><button class="pl-x" data-act="bdel" data-i="${i}">×</button></div>
+  ${b.status === 'reading' ? `<div class="pl-pct"><i><u style="width:${pct}%"></u></i><small>${+b.read || 0} of ${b.pages || '?'} pages · ${pct}%</small></div><div class="pl-add"><input id="bl-${i}" type="number" min="1" placeholder="Pages read today"><button class="pl-btn" data-act="blog" data-i="${i}">Log</button><button class="pl-btn" data-act="bstat" data-i="${i}" data-s="done">Finish</button></div>` : ''}
+  ${b.status === 'want' ? `<button class="pl-btn" data-act="bstat" data-i="${i}" data-s="reading">Start reading</button>` : ''}
+  <div class="pl-two"><label>Pages<input type="number" min="0" data-p="${p}.pages" data-r="1" value="${+b.pages || 0}"></label><label>Rating<select data-p="${p}.rating"><option value="">—</option>${[1, 2, 3, 4, 5].map(n => `<option ${+b.rating === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Started<input type="date" data-p="${p}.start" value="${b.start || ''}"></label><label>Finished<input type="date" data-p="${p}.end" value="${b.end || ''}"></label></div>${area(p + '.notes', 'Notes', 2)}</div>`; };
 const label = d => pd(d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
 function progress() {
@@ -136,6 +155,7 @@ const V = {
       <div class="pl-stats"><div><b>${fd}</b><small>Days trained</small></div><div><b>${wk}</b><small>Workouts logged</small></div><div><b>${hp}</b><small>Habit consistency</small></div></div>
       <div class="pl-grid"><div class="pl-card"><h3>Financial progress</h3><div class="pl-row"><span>Income</span><b>$${bd.inc.toFixed(2)}</b></div><div class="pl-row"><span>Expenses</span><b>$${bd.exp.toFixed(2)}</b></div><div class="pl-row"><span>Left over</span><b>$${(bd.inc - bd.exp).toFixed(2)}</b></div><div class="pl-row"><span>Savings goals total</span><b>$${bd.sav.toFixed(2)}</b></div></div>
       <div class="pl-card"><h3>Tasks</h3><b class="pl-big">${tk.filter(t => t.x).length}/${tk.length}</b><small>completed this month</small></div>
+      <div class="pl-card"><h3>Reading</h3><b class="pl-big">${P.books.filter(b => b.status === 'done' && (b.end || '').startsWith(sel.slice(0, 7))).length}</b><small>books completed · ${pagesIn(days)} pages read</small>${P.books.filter(b => b.status === 'done' && (b.end || '').startsWith(sel.slice(0, 7))).map(b => `<div class="pl-row"><span>${esc(b.title)}</span><small>${b.rating ? '★'.repeat(+b.rating) : ''}</small></div>`).join('')}</div>
       <div class="pl-card"><h3>Monthly accomplishments</h3>${area(`plans.${id}.wins`, 'Wins this month', 6)}</div></div>
       <div class="pl-grid">${[['r1', 'What went right?'], ['r2', 'What went wrong?'], ['r3', 'What did I learn?'], ['r4', 'What will I change next month?']].map(([k, t]) => `<div class="pl-card"><h3>${t}</h3>${area(`plans.${id}.${k}`, '', 5)}</div>`).join('')}</div>
       ${past.length ? `<div class="pl-card"><h3>Past reflections</h3><div class="pl-pills">${past.map(k => `<button data-act="sel" data-d="${k.slice(2)}-01">${pd(k.slice(2) + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</button>`).join('')}</div></div>` : ''}`;
@@ -165,6 +185,13 @@ const V = {
       ${cats.map(c => sec(c)).join('')}${orphan.length ? sec(null, 'Uncategorized') : ''}
       <div class="pl-card"><h3>Add a category</h3><div class="pl-add"><input id="nc" placeholder="Category name"><button class="pl-btn on" data-act="addcat" data-id="${id}">Add</button></div></div>`;
   },
+  reading() {
+    const col = (st, name) => `<div class="pl-card"><h3>${name} (${bstat(st).length})</h3>${P.books.map((b, i) => b.status !== st ? '' : bookRow(b, i)).join('') || '<p class="pl-empty">Nothing here yet.</p>'}</div>`;
+    return `<div class="pl-card"><h3>Find a book</h3><div class="pl-add"><input id="bs" placeholder="Title or author" value="${esc(bq)}"><button class="pl-btn on" data-act="bsearch">Search</button></div>${bmsg ? `<p class="pl-empty">${bmsg}</p>` : ''}
+      ${bres.map((r, i) => `<div class="pl-book">${r.cover ? `<img src="${esc(r.cover)}" alt="">` : '<i></i>'}<div><b>${esc(r.title)}</b><small>${esc(r.authors)} ${r.year}${r.pages ? ' · ' + r.pages + ' pages' : ''}</small></div><span class="pl-pills"><button data-act="baddr" data-i="${i}" data-s="want">Want to read</button><button data-act="baddr" data-i="${i}" data-s="reading">Reading</button><button data-act="baddr" data-i="${i}" data-s="done">Completed</button></span></div>`).join('')}
+      <h4>Add manually</h4><div class="pl-add"><input id="mt" placeholder="Title"><input id="ma" placeholder="Author"><input id="mp" type="number" min="0" placeholder="Pages" class="pl-s"><button class="pl-btn" data-act="bman">Add</button></div></div>
+      <div class="pl-grid">${col('reading', 'Currently reading')}${col('want', 'Want to read')}${col('done', 'Completed')}</div>`;
+  },
   weekly() {
     const d = pd(sel), mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
     const days = Array.from({ length: 7 }, (_, i) => { const x = new Date(mon); x.setDate(mon.getDate() + i); return ds(x); }), wk = days[0];
@@ -181,6 +208,7 @@ const V = {
       <div class="pl-card"><h3>Fitness</h3><b class="pl-big">${gym}/7</b><small>days trained · ${lifts} workouts logged</small></div>
       <div class="pl-card"><h3>Outstanding</h3>${open.map(t => `<div class="pl-row"><span>${esc(t.t)}</span><small>${dn(t.s)}</small></div>`).join('') || '<p class="pl-empty">Nothing outstanding.</p>'}</div>
       <div class="pl-card"><h3>Deadlines</h3>${dl.map(x => `<label class="pl-row">${chk(x.p)}<span>${esc(x.t)}</span><small>${x.due < days[0] ? 'Overdue · ' : ''}${x.due.slice(5)}</small></label>`).join('') || '<p class="pl-empty">No deadlines this week.</p>'}</div>
+      <div class="pl-card"><h3>Reading</h3><b class="pl-big">${pagesIn(days)}</b><small>pages this week</small>${bstat('reading').map(b => `<div class="pl-row"><span>${esc(b.title)}</span><small>${b.pages ? Math.round((+b.read || 0) / b.pages * 100) + '%' : ''}</small></div>`).join('')}</div>
       <div class="pl-card"><h3>Accomplishments and wins</h3>${area(`wk.${wk}.wins`, 'What went well this week', 6)}</div></div>`;
   },
   habits() {
@@ -258,6 +286,12 @@ document.addEventListener('click', e => {
   else if (a === 'pdel') { aget(b.dataset.id, b.dataset.k).splice(i, 1); touch(b.dataset.id); save(); }
   else if (a === 'addcat') { const v = $('#nc').value.trim(); if (!v) return; ycats(b.dataset.id).push({ id: 'c' + Date.now(), n: v }); touch(b.dataset.id); save(); }
   else if (a === 'addygoal') { const id = b.dataset.id; aget(id, 'goals').push({ cat: b.dataset.cat, t: '', desc: '', due: '', pri: 'Medium', target: '', pct: 0, notes: '', ms: [], tasks: [] }); touch(id); save(); }
+  else if (a === 'bsearch') { bsearch(); return; }
+  else if (a === 'baddr') { const r = bres[i], s = b.dataset.s; if (!r) return; P.books.push({ id: 'b' + Date.now(), title: r.title, authors: r.authors, cover: r.cover, pages: r.pages, status: s, read: s === 'done' ? r.pages : 0, start: s === 'want' ? '' : todayS(), end: s === 'done' ? todayS() : '', rating: '', notes: '' }); bres = []; bmsg = 'Added to your shelf.'; save(); }
+  else if (a === 'bman') { const t = $('#mt').value.trim(); if (!t) return; P.books.push({ id: 'b' + Date.now(), title: t, authors: $('#ma').value.trim(), cover: '', pages: +$('#mp').value || 0, status: 'want', read: 0, start: '', end: '', rating: '', notes: '' }); save(); }
+  else if (a === 'bstat') { const x = P.books[i], s = b.dataset.s; x.status = s; if (s === 'reading' && !x.start) x.start = todayS(); if (s === 'done') { x.end = x.end || todayS(); x.read = x.pages || x.read; } save(); }
+  else if (a === 'blog') { const v = +$('#bl-' + i).value; if (!v) return; const x = P.books[i]; x.read = (+x.read || 0) + v; P.rlog[todayS()] = (+P.rlog[todayS()] || 0) + v; if (x.pages && x.read >= x.pages) { x.status = 'done'; x.end = todayS(); } save(); }
+  else if (a === 'bdel') { P.books.splice(i, 1); save(); }
   else if (a === 'addhab') { const n = $('#hn').value.trim(); if (!n) return; P.habitDefs.push({ id: 'h' + Date.now(), n, freq: $('#hf').value, target: Math.min(7, Math.max(1, +$('#ht').value || 3)), link: $('#hl').checked ? 'workout' : '' }); save(); }
   else if (a === 'delhab') { P.habitDefs.splice(i, 1); save(); }
   else if (a === 'addb') { const n = $('#bn').value.trim(); if (!n) return; P.bucket.push({ n, cat: $('#bcat').value.trim() || 'Personal', date: $('#bd').value, pri: $('#bp').value, done: false, notes: '' }); save(); }
@@ -267,7 +301,7 @@ document.addEventListener('click', e => {
   render();
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && ['nt', 'nr', 'nw', 'hn', 'bn'].includes(e.target.id)) $({ nt: '[data-act=addtask]', nr: '[data-act=addrem]', nw: '[data-act=addw]', hn: '[data-act=addhab]', bn: '[data-act=addb]' }[e.target.id]).click();
+  if (e.key === 'Enter' && ['nt', 'nr', 'nw', 'hn', 'bn', 'bs'].includes(e.target.id)) $({ nt: '[data-act=addtask]', nr: '[data-act=addrem]', nw: '[data-act=addw]', hn: '[data-act=addhab]', bn: '[data-act=addb]', bs: '[data-act=bsearch]' }[e.target.id]).click();
 });
 function onEdit(e) {
   const p = e.target.dataset?.p; if (!p) return;
@@ -276,6 +310,7 @@ function onEdit(e) {
 }
 document.addEventListener('input', e => { if (e.target.type !== 'checkbox') onEdit(e); });
 document.addEventListener('change', onEdit);
+document.addEventListener('input', e => { if (e.target.id === 'bs') bq = e.target.value; });
 
 document.addEventListener('DOMContentLoaded', () => {
   render();
