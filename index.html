@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Home Budget Calculator</title>
-    <link rel="stylesheet" href="styles.css?v=4">
+    <title>Planner</title>
+    <link rel="stylesheet" href="styles.css?v=5">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 
     <!-- Firebase CDN (v9 compat mode - works with original syntax) -->
@@ -15,9 +15,9 @@
 <body>
     <div class="container">
         <header>
-            <h1>Home Budget Calculator</h1>
+            <h1>Planner</h1>
             <div class="header-controls">
-                <select id="monthSelector" class="selector">
+                <select data-page="budget" id="monthSelector" class="selector">
                     <option value="0">January</option>
                     <option value="1">February</option>
                     <option value="2">March</option>
@@ -31,13 +31,15 @@
                     <option value="10">November</option>
                     <option value="11">December</option>
                 </select>
-                <select id="yearSelector" class="selector"></select>
+                <select data-page="budget" id="yearSelector" class="selector"></select>
                 <button id="themeToggle" class="btn btn-secondary">🌙 Dark Mode</button>
                 <button id="settingsBtn" class="btn btn-secondary">⚙️ Settings</button>
             </div>
         </header>
+        <nav class="pillnav" id="pillNav"></nav>
+        <main id="plannerRoot"></main>
 
-        <section class="overview-dashboard">
+        <section class="overview-dashboard" data-page="budget">
             <div class="metric-card">
                 <h3>Total Income</h3>
                 <div class="metric-group">
@@ -111,7 +113,7 @@
             </div>
         </section>
 
-        <section class="budget-section">
+        <section data-page="budget" class="budget-section">
             <h2>Income</h2>
             <div class="section-content">
                 <div class="table-container">
@@ -149,7 +151,7 @@
             </div>
         </section>
 
-        <section class="budget-section">
+        <section data-page="budget" class="budget-section">
             <h2>Expenses</h2>
             <div class="section-content">
                 <div class="table-container">
@@ -190,7 +192,7 @@
         </section>
 
         <!-- Combined Monthly Summary -->
-        <section class="budget-section" style="margin-top:0;border-top:none;border-radius:0 0 12px 12px;">
+        <section data-page="budget" class="budget-section" style="margin-top:0;border-top:none;border-radius:0 0 12px 12px;">
             <h2 style="font-size:16px;margin-bottom:14px;">Combined Cash Flow Summary</h2>
             <div class="table-container">
                 <table style="width:100%;">
@@ -208,7 +210,7 @@
         </section>
 
         <!-- ⚡ PAYCHECK AUTOPILOT -->
-        <section class="budget-section autopilot-section">
+        <section data-page="budget" class="budget-section autopilot-section">
             <div class="section-header-row">
                 <div>
                     <h2>⚡ Paycheck Autopilot</h2>
@@ -290,7 +292,7 @@
         </section>
 
         <!-- 🚗 CAR LOAN TRACKER -->
-        <section class="budget-section loan-section">
+        <section data-page="budget" class="budget-section loan-section">
             <h2>🚗 Car Loan Tracker</h2>
             <p class="section-desc">2020 Tesla Model 3 Long Range AWD — 18.35% APR. Refi target: DCU at 8%.</p>
 
@@ -410,7 +412,7 @@
         </section>
 
         <!-- 💳 CREDIT CARD TRACKER -->
-        <section class="budget-section cc-section">
+        <section data-page="budget" class="budget-section cc-section">
             <h2>💳 Credit Card Tracker</h2>
             <p class="section-desc">Track balance, payoff progress, and utilization.</p>
 
@@ -498,7 +500,7 @@
         </section>
 
         <!-- 💾 SAVINGS & GOALS -->
-        <section class="budget-section savings-section">
+        <section data-page="budget" class="budget-section savings-section">
             <h2>💾 Savings & Goals</h2>
 
             <!-- Savings Goals -->
@@ -609,7 +611,7 @@
         </section>
 
         <!-- 12 MONTH SUMMARY -->
-        <section class="budget-section summary-section">
+        <section data-page="budget" class="budget-section summary-section">
             <h2>12 Month Summary</h2>
             <div class="table-wrapper">
                 <table id="summaryTable">
@@ -639,7 +641,7 @@
         </section>
 
         <!-- 💡 WHY THIS PLAN WORKS -->
-        <section class="budget-section why-section">
+        <section data-page="budget" class="budget-section why-section">
             <h2>💡 Why This Plan Works</h2>
             <p class="section-desc">Our household money blueprint — the system behind every number on this dashboard.</p>
 
@@ -729,5 +731,6 @@
     </div>
 
     <script src="app.js"></script>
+    <script src="planner.js"></script>
 </body>
 </html>
