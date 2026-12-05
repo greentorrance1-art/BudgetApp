@@ -1,7 +1,7 @@
 // planner.js — planner pages layered on top of the budget app (app.js is unchanged).
 // Data: localStorage 'plannerData' + Firestore households/my-household/data/planner (when signed in).
 (() => {
-console.log('[planner] build 10: Apple Calendar export + Telegram bot');
+console.log('[planner] build 11: Apple Calendar export + Telegram bot');
 const KEY = 'plannerData', $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -47,6 +47,7 @@ async function pull() {
     const q = await db.collection('households').doc('my-household').collection('plans').get(), seen = new Set();
     q.forEach(d => { seen.add(d.id); const r = d.data(), l = P.plans[d.id]; if (!l || (r.updatedAt || 0) > (l.updatedAt || 0)) P.plans[d.id] = r; else if ((l.updatedAt || 0) > (r.updatedAt || 0)) dirty.add(d.id); });
     Object.keys(P.plans).forEach(id => { if (P.plans[id].updatedAt && !seen.has(id)) dirty.add(id); });
+    if (P.bot && P.bot.url) { bot = P.bot; }
     save();
   } } catch (e) { console.error('[planner] load failed at', step, e.code, e.message); setSync(e.code === 'permission-denied' ? `Blocked by Firestore rules at ${step}` : `Sync error at ${step}: ${e.code || e.message}`); }
   render();
@@ -133,7 +134,7 @@ const appleCard = () => `<div class="pl-card"><h3>Add to Apple Calendar</h3><inp
 
 // ---- Telegram bot (Cloudflare Worker): app pushes a snapshot, bot messages come back as inbox ops.
 const addDays = (s, n) => { const d = pd(s); d.setDate(d.getDate() + n); return ds(d); };
-let bot = { url: '', key: '' }; try { bot = Object.assign(bot, JSON.parse(localStorage.getItem('botCfg') || '{}')); } catch (e) {}
+let bot = { url: '', key: '' }; try { bot = Object.assign(bot, JSON.parse(localStorage.getItem('botCfg') || '{}'), P.bot || {}); } catch (e) {}
 let bmsg2 = '', blog = [], bcfg = { morning: 7, evening: 20, weekly: 18, checkin: 13 }, bt, bloaded = false;
 const bon = () => !!(bot.url && bot.key);
 const bfetch = async (path, opt = {}) => { const r = await fetch(bot.url.replace(/\/$/, '') + path, { ...opt, headers: { Authorization: 'Bearer ' + bot.key, 'Content-Type': 'application/json' } }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
@@ -160,10 +161,12 @@ async function inboxPoll() {
   try { const j = await bfetch('/inbox'); if (j.ops && j.ops.length) { j.ops.forEach(applyOp); save(); render(); await bfetch('/ack', { method: 'POST', body: JSON.stringify({ ids: j.ops.map(o => o.id) }) }); } } catch (e) {}
 }
 async function bload() { if (bloaded || !bon()) return; bloaded = true; try { bcfg = await bfetch('/config'); blog = (await bfetch('/log')).log || []; } catch (e) { bmsg2 = 'Could not reach the bot: ' + e.message; } render(); }
+const hsel = (id, v, off) => `<select id="${id}">${off ? `<option value="-1" ${v < 0 ? 'selected' : ''}>Off</option>` : ''}${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${v === h ? 'selected' : ''}>${h % 12 || 12}:00 ${h < 12 ? 'AM' : 'PM'}</option>`).join('')}</select>`;
 const botCard = () => `<div class="pl-card"><h3>Telegram reminders</h3>
   <label class="pl-lbl">Worker URL<input id="bu" placeholder="https://lifeos-bot.yourname.workers.dev" value="${esc(bot.url)}"></label>
   <label class="pl-lbl">Sync key<input id="bk" type="password" value="${esc(bot.key)}"></label>
-  <div class="pl-two"><label>Morning (hour, 24h)<input id="bm" type="number" min="0" max="23" value="${bcfg.morning}"></label><label>Check-in (-1 = off)<input id="bc" type="number" min="-1" max="23" value="${bcfg.checkin}"></label><label>Evening<input id="be" type="number" min="-1" max="23" value="${bcfg.evening}"></label><label>Weekly, Sunday<input id="bw" type="number" min="-1" max="23" value="${bcfg.weekly}"></label></div>
+  <p class="pl-empty">Choose when the bot texts you each day (Eastern time).</p>
+  <div class="pl-two"><label>Morning briefing${hsel('bm', bcfg.morning, false)}</label><label>Midday check-in${hsel('bc', bcfg.checkin, true)}</label><label>Evening wrap-up${hsel('be', bcfg.evening, true)}</label><label>Sunday weekly summary${hsel('bw', bcfg.weekly, true)}</label></div>
   <div class="pl-add"><button class="pl-btn on" data-act="botsave">Save and sync</button><button class="pl-btn" data-act="bottest">Send test</button></div>${bmsg2 ? `<p class="pl-empty">${esc(bmsg2)}</p>` : ''}
   <h4>Recent activity</h4>${blog.slice(0, 8).map(l => `<div class="pl-row"><span>${esc(String(l.m).slice(0, 90))}</span><small>${l.d === 'in' ? 'You' : 'Bot'}</small></div>`).join('') || '<p class="pl-empty">No activity yet.</p>'}</div>`;
 
@@ -365,7 +368,7 @@ document.addEventListener('click', e => {
   else if (a === 'icsadd') { const t = $('#ae-t').value.trim(), d = $('#ae-d').value; if (!t || !d) { amsg = 'Add a title and date.'; } else dlIcs('event', [{ t, d, s: $('#ae-s').value, e: $('#ae-e').value, a: +$('#ae-a').value }]); }
   else if (a === 'icsweek') { const [a0, a1] = [ds(new Date(pd(sel).setDate(pd(sel).getDate() - ((pd(sel).getDay() + 6) % 7)))), '']; const days = Array.from({ length: 7 }, (_, k) => { const x = pd(a0); x.setDate(x.getDate() + k); return ds(x); }); const evs = days.flatMap(d => (P.tasks[d] || []).filter(t => !t.x).map(t => ({ t: t.t, d, a: 0 }))); dues().filter(x => days.includes(x.due)).forEach(x => evs.push({ t: x.t, d: x.due, a: 0 })); dlIcs('week-' + a0, evs); }
   else if (a === 'botsave') {
-    bot = { url: $('#bu').value.trim(), key: $('#bk').value.trim() }; try { localStorage.setItem('botCfg', JSON.stringify(bot)); } catch (e) {}
+    bot = { url: $('#bu').value.trim(), key: $('#bk').value.trim() }; P.bot = bot; save(); try { localStorage.setItem('botCfg', JSON.stringify(bot)); } catch (e) {}
     const num = id => { const v = parseInt($(id).value, 10); return Number.isInteger(v) ? v : undefined; };
     const body = { morning: num('#bm'), checkin: num('#bc'), evening: num('#be'), weekly: num('#bw') };
     bmsg2 = 'Saving…'; bloaded = false;
