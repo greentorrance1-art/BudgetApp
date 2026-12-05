@@ -1,7 +1,7 @@
 // planner.js — planner pages layered on top of the budget app (app.js is unchanged).
 // Data: localStorage 'plannerData' + Firestore households/my-household/data/planner (when signed in).
 (() => {
-console.log('[planner] build 8: Apple Calendar export');
+console.log('[planner] build 10: Apple Calendar export + Telegram bot');
 const KEY = 'plannerData', $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -32,7 +32,7 @@ const touch = id => { dirty.add(id); plan(id).updatedAt = Date.now(); };
 function save() {
   const { plans, ...rest } = P;
   localStorage.setItem(KEY, JSON.stringify(rest)); localStorage.setItem('plannerPlans', JSON.stringify(plans));
-  setSync(syncOn() ? 'Saving…' : 'Local only'); clearTimeout(timer);
+  setSync(syncOn() ? 'Saving…' : 'Local only'); clearTimeout(timer); pushSnap();
   timer = setTimeout(async () => {
     let step = '';
     try { if (syncOn()) { step = 'data/planner'; await ref().set({ plannerData: JSON.parse(JSON.stringify(rest)) }); for (const id of [...dirty]) { step = 'plans/' + id; await planRef(id).set(JSON.parse(JSON.stringify(P.plans[id]))); dirty.delete(id); } setSync('Synced'); } }
@@ -131,6 +131,42 @@ const appleCard = () => `<div class="pl-card"><h3>Add to Apple Calendar</h3><inp
   <label class="pl-lbl">Reminder<select id="ae-a"><option value="0">At start</option><option value="10" selected>10 minutes before</option><option value="60">1 hour before</option><option value="1440">1 day before</option><option value="-1">None</option></select></label>
   <small>Leave times empty for an all-day event (reminder at 9:00 AM).</small><div class="pl-add"><button class="pl-btn on" data-act="icsadd">Add to Apple Calendar</button><button class="pl-btn" data-act="icsweek">Export this week</button></div>${amsg ? `<p class="pl-empty">${esc(amsg)}</p>` : ''}</div>`;
 
+// ---- Telegram bot (Cloudflare Worker): app pushes a snapshot, bot messages come back as inbox ops.
+const addDays = (s, n) => { const d = pd(s); d.setDate(d.getDate() + n); return ds(d); };
+let bot = { url: '', key: '' }; try { bot = Object.assign(bot, JSON.parse(localStorage.getItem('botCfg') || '{}')); } catch (e) {}
+let bmsg2 = '', blog = [], bcfg = { morning: 7, evening: 20, weekly: 18, checkin: 13 }, bt, bloaded = false;
+const bon = () => !!(bot.url && bot.key);
+const bfetch = async (path, opt = {}) => { const r = await fetch(bot.url.replace(/\/$/, '') + path, { ...opt, headers: { Authorization: 'Bearer ' + bot.key, 'Content-Type': 'application/json' } }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+function snapshot() {
+  const t0 = todayS(), tasks = {}, fitS = {}, pages = {};
+  for (let i = -7; i <= 14; i++) { const d = addDays(t0, i); if (P.tasks[d]?.length) tasks[d] = P.tasks[d].map(x => ({ t: x.t, x: !!x.x })); }
+  for (let i = -7; i <= 0; i++) { const d = addDays(t0, i); fitS[d] = !!(Object.values(P.fit[d]?.chk || {}).some(Boolean) || P.fit[d]?.done); if (P.rlog[d]) pages[d] = +P.rlog[d]; }
+  return { tasks, dues: dues().map(x => ({ t: x.t, due: x.due })), habits: P.habitDefs.map(h => ({ n: h.n, freq: h.freq, done: hDone(h, t0) })), fit: fitS, pages, reading: P.books.filter(b => b.status === 'reading').map(b => ({ t: b.title, read: +b.read || 0, pages: +b.pages || 0 })) };
+}
+function pushSnap(now) {
+  if (!bon()) return; clearTimeout(bt);
+  bt = setTimeout(() => bfetch('/sync', { method: 'POST', body: JSON.stringify(snapshot()) }).then(() => { bmsg2 = 'Synced with bot at ' + new Date().toLocaleTimeString(); }).catch(e => { bmsg2 = 'Bot sync failed: ' + e.message; }), now ? 0 : 3000);
+}
+function applyOp(o) {
+  const t0 = todayS();
+  if (o.op === 'addtask') { const a = P.tasks[o.d] = P.tasks[o.d] || []; if (!a.some(x => x.t === o.t)) a.push({ t: o.t, x: false }); }
+  else if (o.op === 'done' || o.op === 'deltask') { const a = P.tasks[o.d] || [], i = a.findIndex(x => x.t === o.t); if (i >= 0) { if (o.op === 'done') a[i].x = true; else a.splice(i, 1); } }
+  else if (o.op === 'pages') { P.rlog[t0] = (+P.rlog[t0] || 0) + o.n; const b = P.books.find(x => x.status === 'reading'); if (b) { b.read = (+b.read || 0) + o.n; if (b.pages && b.read >= b.pages) { b.status = 'done'; b.end = t0; } } }
+  else if (o.op === 'workout') { (P.fit[t0] = P.fit[t0] || {}).done = true; }
+  else if (o.op === 'habit') { const h = P.habitDefs.find(x => x.n === o.n); if (h && !h.link) (P.hlog[t0] = P.hlog[t0] || {})[h.id] = true; }
+}
+async function inboxPoll() {
+  if (!bon()) return;
+  try { const j = await bfetch('/inbox'); if (j.ops && j.ops.length) { j.ops.forEach(applyOp); save(); render(); await bfetch('/ack', { method: 'POST', body: JSON.stringify({ ids: j.ops.map(o => o.id) }) }); } } catch (e) {}
+}
+async function bload() { if (bloaded || !bon()) return; bloaded = true; try { bcfg = await bfetch('/config'); blog = (await bfetch('/log')).log || []; } catch (e) { bmsg2 = 'Could not reach the bot: ' + e.message; } render(); }
+const botCard = () => `<div class="pl-card"><h3>Telegram reminders</h3>
+  <label class="pl-lbl">Worker URL<input id="bu" placeholder="https://lifeos-bot.yourname.workers.dev" value="${esc(bot.url)}"></label>
+  <label class="pl-lbl">Sync key<input id="bk" type="password" value="${esc(bot.key)}"></label>
+  <div class="pl-two"><label>Morning (hour, 24h)<input id="bm" type="number" min="0" max="23" value="${bcfg.morning}"></label><label>Check-in (-1 = off)<input id="bc" type="number" min="-1" max="23" value="${bcfg.checkin}"></label><label>Evening<input id="be" type="number" min="-1" max="23" value="${bcfg.evening}"></label><label>Weekly, Sunday<input id="bw" type="number" min="-1" max="23" value="${bcfg.weekly}"></label></div>
+  <div class="pl-add"><button class="pl-btn on" data-act="botsave">Save and sync</button><button class="pl-btn" data-act="bottest">Send test</button></div>${bmsg2 ? `<p class="pl-empty">${esc(bmsg2)}</p>` : ''}
+  <h4>Recent activity</h4>${blog.slice(0, 8).map(l => `<div class="pl-row"><span>${esc(String(l.m).slice(0, 90))}</span><small>${l.d === 'in' ? 'You' : 'Bot'}</small></div>`).join('') || '<p class="pl-empty">No activity yet.</p>'}</div>`;
+
 const V = {
   today() {
     const h = new Date().getHours(), pct = progress(), hab = P.hab[sel] || {};
@@ -152,7 +188,7 @@ const V = {
     for (let d = 1; d <= n; d++) { const s = ds(new Date(y, m, d)), t = P.tasks[s] || [], f = P.fit[s];
       cells += `<button class="pl-cell ${s === sel ? 'on' : ''} ${s === todayS() ? 'now' : ''}" data-act="selgo" data-d="${s}"><b>${d}</b><span>${t.length ? `<em class="${t.every(x => x.x) ? 'ok' : ''}"></em>` : ''}${f?.done ? '<em class="ok"></em>' : ''}</span></button>`; }
     return `<div class="pl-bar"><button class="pl-btn" data-act="cal" data-v="-1">‹</button><h2>${cal.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h2><button class="pl-btn" data-act="cal" data-v="1">›</button></div>
-      <div class="pl-cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<small>${d}</small>`).join('')}${cells}</div><div class="pl-grid" style="margin-top:16px">${appleCard()}</div>`;
+      <div class="pl-cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<small>${d}</small>`).join('')}${cells}</div><div class="pl-grid" style="margin-top:16px">${appleCard()}${botCard()}</div>`;
   },
   day() {
     return `${weekStrip()}<h2 class="pl-h">${label(sel)}</h2><div class="pl-grid">
@@ -286,6 +322,7 @@ function render() {
   const a = document.activeElement, id = a && a.id;
   R.innerHTML = `<div class="pl-page">${V[page === 'planner' ? sub : page]()}</div>`;
   if (id && $('#' + id)) $('#' + id).focus();
+  if (page === 'calendar') bload();
 }
 
 document.addEventListener('click', e => {
@@ -327,6 +364,14 @@ document.addEventListener('click', e => {
   else if (a === 'icstask') { const t = tasks()[i]; if (t) dlIcs('task', [{ t: t.t, d: sel, a: 0 }]); }
   else if (a === 'icsadd') { const t = $('#ae-t').value.trim(), d = $('#ae-d').value; if (!t || !d) { amsg = 'Add a title and date.'; } else dlIcs('event', [{ t, d, s: $('#ae-s').value, e: $('#ae-e').value, a: +$('#ae-a').value }]); }
   else if (a === 'icsweek') { const [a0, a1] = [ds(new Date(pd(sel).setDate(pd(sel).getDate() - ((pd(sel).getDay() + 6) % 7)))), '']; const days = Array.from({ length: 7 }, (_, k) => { const x = pd(a0); x.setDate(x.getDate() + k); return ds(x); }); const evs = days.flatMap(d => (P.tasks[d] || []).filter(t => !t.x).map(t => ({ t: t.t, d, a: 0 }))); dues().filter(x => days.includes(x.due)).forEach(x => evs.push({ t: x.t, d: x.due, a: 0 })); dlIcs('week-' + a0, evs); }
+  else if (a === 'botsave') {
+    bot = { url: $('#bu').value.trim(), key: $('#bk').value.trim() }; try { localStorage.setItem('botCfg', JSON.stringify(bot)); } catch (e) {}
+    const num = id => { const v = parseInt($(id).value, 10); return Number.isInteger(v) ? v : undefined; };
+    const body = { morning: num('#bm'), checkin: num('#bc'), evening: num('#be'), weekly: num('#bw') };
+    bmsg2 = 'Saving…'; bloaded = false;
+    (async () => { try { bcfg = await bfetch('/config', { method: 'POST', body: JSON.stringify(body) }); await bfetch('/sync', { method: 'POST', body: JSON.stringify(snapshot()) }); blog = (await bfetch('/log')).log || []; bmsg2 = 'Connected and synced.'; } catch (e) { bmsg2 = 'Failed: ' + e.message + '. Check the URL and sync key.'; } render(); })();
+  }
+  else if (a === 'bottest') { bmsg2 = 'Sending…'; bfetch('/test', { method: 'POST', body: '{}' }).then(() => { bmsg2 = 'Test sent. Check Telegram.'; render(); }).catch(e => { bmsg2 = 'Failed: ' + e.message; render(); }); }
   else if (a === 'supp') { const f = P.fit[sel] || (P.fit[sel] = {}); f.sp = f.sp || {}; f.sp[b.dataset.k] = !f.sp[b.dataset.k]; save(); }
   render();
 });
@@ -344,6 +389,7 @@ document.addEventListener('input', e => { if (e.target.id === 'bs') bq = e.targe
 
 document.addEventListener('DOMContentLoaded', () => {
   render();
+  setTimeout(inboxPoll, 4000); setInterval(inboxPoll, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) inboxPoll(); });
   const w = setInterval(() => { if (typeof isAppInitialized !== 'undefined' && isAppInitialized) { clearInterval(w); pull(); } }, 300);
   setTimeout(() => clearInterval(w), 30000);
 });
