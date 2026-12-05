@@ -1050,3 +1050,8 @@ body[data-page]:not([data-page="budget"]) [data-page="budget"] { display: none !
 .pl-chk { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; color: var(--text-muted); }
 .pl-heat { min-height: 36px; align-items: center; justify-content: center; } .pl-page .pl-chk input { width: auto; }
 .pl-add { flex-wrap: wrap; align-items: center; }
+
+.pl-lbl { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-muted); }
+.pl-date { width: 135px !important; flex: none; padding: 5px 6px !important; } .pl-qs { width: 70px; flex: none; }
+.pl-sync { margin-left: auto; align-self: center; font-size: 11px; color: var(--text-muted); }
+.pl-cat { margin-bottom: 8px; } .pl-cat .pl-bar { margin-bottom: 8px; } .pl-cat .pl-title { max-width: 360px; }
