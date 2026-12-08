@@ -1,7 +1,7 @@
 // planner.js — planner pages layered on top of the budget app (app.js is unchanged).
 // Data: localStorage 'plannerData' + Firestore households/my-household/data/planner (when signed in).
 (() => {
-console.log('[planner] build 15: Front page quotes/banner + Theme customizer + Apple Calendar export + Telegram bot');
+console.log('[planner] build 16: Front page quotes/banner + Theme customizer + Apple Calendar export + Telegram bot');
 const KEY = 'plannerData', $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -82,7 +82,7 @@ function heroShuffle() { const H = P.hero, pool = [...new Set(heroPool())]; if (
 function heroHtml() {
   const H = P.hero, it = heroItem(), img = (P.plans[BANR] || {}).img, h = new Date().getHours();
   const hi = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-  const banner = `<section class="pl-banner ${img ? '' : 'empty'}" ${img ? `style="background-image:url('${img}')"` : ''}>
+  const banner = `<section class="pl-banner ${img ? 'has' : 'empty'}">${img ? `<img class="pl-banimg" src="${img}" alt="">` : ''}
     <div class="pl-banbtn"><label class="pl-btn" for="bnr">${img ? 'Change banner' : 'Add banner'}</label>${img ? '<button class="pl-btn" data-act="bandel">Remove</button>' : ''}<input id="bnr" type="file" accept="image/*" hidden></div>
     ${H.cap ? `<div class="pl-bancap">${esc(H.cap)}</div>` : ''}</section>`;
   const quote = it ? `<blockquote class="pl-quote">${it.k === 'q' ? '“' + esc(it.t) + '”' : esc(it.t)}<cite>— ${esc(it.a)}${it.k === 'v' ? ' · Scripture' : ''}</cite></blockquote>` : '<p class="pl-empty">Add a quote or verse with the pencil.</p>';
@@ -98,8 +98,7 @@ function heroHtml() {
     <div class="pl-pct"><b>${progress()}%</b><small>Daily progress</small><i><u style="width:${progress()}%"></u></i></div></section>${edit}`;
 }
 function bannerFile(f) { if (!f) return; const r = new FileReader(); r.onload = () => { const im = new Image(); im.onload = () => {
-  const W = 1600, Hh = 400, c = document.createElement('canvas'); c.width = W; c.height = Hh; const x = c.getContext('2d'), s = Math.max(W / im.width, Hh / im.height), w = im.width * s, h = im.height * s;
-  x.drawImage(im, (W - w) / 2, (Hh - h) / 2, w, h); let q = .8, out = c.toDataURL('image/jpeg', q); while (out.length > 220000 && q > .3) { q -= .1; out = c.toDataURL('image/jpeg', q); }
+  const k = Math.min(1, 1600 / im.width, 900 / im.height), W = Math.round(im.width * k), Hh = Math.round(im.height * k), c = document.createElement('canvas'); c.width = W; c.height = Hh; const x = c.getContext('2d'); x.drawImage(im, 0, 0, W, Hh); let q = .8, out = c.toDataURL('image/jpeg', q); while (out.length > 220000 && q > .3) { q -= .1; out = c.toDataURL('image/jpeg', q); }
   plan(BANR).img = out; touch(BANR); save(); render(); }; im.src = r.result; }; r.readAsDataURL(f); }
 const tasks = () => P.tasks[sel] || (P.tasks[sel] = []);
 const fit = d => P.fit[d || sel] || {};
