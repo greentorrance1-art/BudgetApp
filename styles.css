@@ -1072,3 +1072,21 @@ body[data-page]:not([data-page="budget"]) [data-page="budget"] { display: none !
 .pl-tpre i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; border: 1px solid rgba(0,0,0,.2); }
 .pl-tfoot { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 @media (max-width: 680px) { .pl-theme { left: 12px; right: 12px; width: auto; top: 70px; } }
+
+/* front page banner + quotes */
+.pl-banner { position: relative; height: 170px; border-radius: 16px; margin-bottom: 12px; background: var(--accent-color) center/cover no-repeat; border: 1px solid var(--border-color); overflow: hidden; }
+.pl-banner.empty { background: linear-gradient(135deg, var(--accent-color), var(--bg-tertiary)); }
+.pl-banbtn { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+.pl-banbtn .pl-btn { background: var(--bg-secondary); cursor: pointer; }
+.pl-bancap { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 18px 14px; color: #fff; font-size: 20px; font-weight: 650; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+.pl-herol { flex: 1 1 420px; position: relative; padding-right: 60px; }
+.pl-herol h2 em { font-style: italic; font-weight: 650; }
+.pl-quote { margin: 10px 0 0; font-size: 15px; line-height: 1.45; font-style: italic; color: var(--text-secondary); max-width: 760px; }
+.pl-quote cite { display: block; margin-top: 4px; font-style: normal; font-size: 12px; color: var(--text-muted); }
+.pl-qbtns { position: absolute; top: 0; right: 0; display: flex; gap: 4px; }
+.pl-heroedit textarea, .pl-heroedit input, .pl-heroedit select, .pl-qadd textarea, .pl-qadd input, .pl-qadd select { width: 100%; font: inherit; padding: 7px 9px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-tertiary); color: var(--text-primary); margin-top: 4px; }
+.pl-qrow { display: grid; grid-template-columns: 30px 1fr 52px 28px; gap: 8px; align-items: start; padding: 8px 0; border-top: 1px solid var(--border-color); }
+.pl-qtag { font-size: 11px; color: var(--text-muted); padding-top: 10px; }
+.pl-qadd { display: grid; grid-template-columns: 1fr; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border-color); }
+.pl-heroedit { margin-bottom: 12px; }
+@media (max-width: 680px) { .pl-banner { height: 120px; } .pl-herol { padding-right: 56px; } }
