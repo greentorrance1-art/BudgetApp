@@ -1,7 +1,7 @@
 // planner.js — planner pages layered on top of the budget app (app.js is unchanged).
 // Data: localStorage 'plannerData' + Firestore households/my-household/data/planner (when signed in).
 (() => {
-console.log('[planner] build 14: Theme customizer + Apple Calendar export + Telegram bot');
+console.log('[planner] build 15: Front page quotes/banner + Theme customizer + Apple Calendar export + Telegram bot');
 const KEY = 'plannerData', $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -15,7 +15,20 @@ const DEF = {
   tasks: {}, blocks: {}, wk: {}, plans: {}, books: [], rlog: {}, habitDefs: [], hlog: {}, bucket: [], notes: [], goals: [], rem: [], hab: {}, mood: {}, fit: {}, custom: [],
   habits: { Morning: ['Morning routine', 'Review priorities'], Afternoon: ['Complete project'], Evening: ['Evening reflection', 'Plan tomorrow'] },
   supps: { 'Wake up': ['Water 16-20oz', 'Creatine 5g', 'Beet Root Powder', 'D3+K2 w/ Black Seed Oil', 'Fish Oil', 'Shilajit Blend', 'Burdock Root'], 'Pre workout': ['Gorilla Mode HydroPrime', 'Ashwagandha'], 'Before bed': ['Magnesium Glycinate', 'Ashwagandha'] },
-  programStart: '2026-08-01'
+  programStart: '2026-08-01',
+  hero: { name: 'Torrance', cap: '', mode: 'all', pick: null, items: [
+    { k: 'q', t: "You can jail a revolutionary, but you can't jail the revolution.", a: 'Fred Hampton', fav: 1 },
+    { k: 'q', t: "We're going to fight racism not with racism, but we're going to fight with solidarity.", a: 'Fred Hampton', fav: 1 },
+    { k: 'q', t: 'Education is the passport to the future, for tomorrow belongs to those who prepare for it today.', a: 'Malcolm X', fav: 1 },
+    { k: 'q', t: "I'm for truth, no matter who tells it. I'm for justice, no matter who it is for or against.", a: 'Malcolm X', fav: 1 },
+    { k: 'q', t: 'The revolution has always been in the hands of the young. The young always inherit the revolution.', a: 'Huey P. Newton', fav: 1 },
+    { k: 'q', t: 'I am no longer accepting the things I cannot change. I am changing the things I cannot accept.', a: 'Angela Davis' },
+    { k: 'q', t: "Strong people don't need strong leaders.", a: 'Ella Baker' },
+    { k: 'v', t: 'Even so, let your light shine before men; that they may see your good works, and glorify your Father who is in heaven.', a: 'Matthew 5:16 WEB' },
+    { k: 'v', t: "Let us not be weary in doing good, for we will reap in due season, if we don't give up.", a: 'Galatians 6:9 WEB' },
+    { k: 'v', t: 'I can do all things through Christ, who strengthens me.', a: 'Philippians 4:13 WEB' },
+    { k: 'v', t: "Iron sharpens iron; so a man sharpens his friend's countenance.", a: 'Proverbs 27:17 WEB' }
+  ] }
 };
 let P = JSON.parse(JSON.stringify(DEF)), sel = todayS(), page = localStorage.getItem('plannerPage') || 'today', cal = new Date(), note = 0, timer;
 try { Object.assign(P, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
@@ -57,6 +70,37 @@ async function pull() {
 const path = p => p.split('.').map(x => x === '@' ? sel : x);
 const getp = p => path(p).reduce((o, k) => o?.[k], P);
 function setp(p, v) { const k = path(p); if (k[0] === 'plans') touch(k[1]); let o = P; for (let i = 0; i < k.length - 1; i++) o = o[k[i]] ?? (o[k[i]] = {}); o[k[k.length - 1]] = v; }
+
+let heroEdit = false;
+const BANR = 'x-banner';
+function heroPool() { const H = P.hero, out = []; H.items.forEach((x, i) => { if (H.mode === 'quotes' && x.k !== 'q') return; if (H.mode === 'verses' && x.k !== 'v') return; out.push(i); if (x.fav) out.push(i); }); return out; }
+function heroItem() { const H = P.hero, pool = heroPool(); if (!pool.length) return null; const t = todayS();
+  if (H.pick && H.pick.d === t && H.items[H.pick.i]) return H.items[H.pick.i];
+  const n = Math.floor(pd(t) / 864e5); return H.items[pool[n % pool.length]]; }
+function heroShuffle() { const H = P.hero, pool = [...new Set(heroPool())]; if (!pool.length) return; const cur = heroItem(); let i; let g = 0;
+  do { i = pool[Math.floor(Math.random() * pool.length)]; } while (H.items[i] === cur && pool.length > 1 && ++g < 20); H.pick = { d: todayS(), i }; }
+function heroHtml() {
+  const H = P.hero, it = heroItem(), img = (P.plans[BANR] || {}).img, h = new Date().getHours();
+  const hi = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const banner = `<section class="pl-banner ${img ? '' : 'empty'}" ${img ? `style="background-image:url('${img}')"` : ''}>
+    <div class="pl-banbtn"><label class="pl-btn" for="bnr">${img ? 'Change banner' : 'Add banner'}</label>${img ? '<button class="pl-btn" data-act="bandel">Remove</button>' : ''}<input id="bnr" type="file" accept="image/*" hidden></div>
+    ${H.cap ? `<div class="pl-bancap">${esc(H.cap)}</div>` : ''}</section>`;
+  const quote = it ? `<blockquote class="pl-quote">${it.k === 'q' ? '“' + esc(it.t) + '”' : esc(it.t)}<cite>— ${esc(it.a)}${it.k === 'v' ? ' · Scripture' : ''}</cite></blockquote>` : '<p class="pl-empty">Add a quote or verse with the pencil.</p>';
+  const edit = heroEdit ? `<div class="pl-card pl-heroedit"><h3>Edit front page</h3>
+    <div class="pl-two"><label>Your name<input data-p="hero.name" value="${esc(H.name)}"></label><label>Banner caption<input data-p="hero.cap" placeholder="Optional text on the banner" value="${esc(H.cap)}"></label></div>
+    <label>Show<select data-p="hero.mode" data-r="1">${[['all', 'Quotes and verses'], ['quotes', 'Quotes only'], ['verses', 'Verses only']].map(([v, n]) => `<option value="${v}" ${H.mode === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <p class="pl-empty">⭐ favorites show up twice as often. Tap a text to edit it.</p>
+    ${H.items.map((x, i) => `<div class="pl-qrow"><button class="pl-x" data-act="hfav" data-i="${i}" title="Favorite">${x.fav ? '⭐' : '☆'}</button><div><textarea rows="2" data-p="hero.items.${i}.t">${esc(x.t)}</textarea><input data-p="hero.items.${i}.a" placeholder="${x.k === 'v' ? 'Book chapter:verse' : 'Who said it'}" value="${esc(x.a)}"></div><span class="pl-qtag">${x.k === 'v' ? 'Verse' : 'Quote'}</span><button class="pl-x" data-act="hdel" data-i="${i}">×</button></div>`).join('')}
+    <div class="pl-qadd"><textarea id="hq" rows="2" placeholder="New quote or verse"></textarea><input id="ha" placeholder="Author or Book 1:1 WEB"><select id="hk"><option value="q">Quote</option><option value="v">Verse</option></select><button class="pl-btn on" data-act="hadd">Add</button></div>
+    <button class="pl-btn" data-act="hedit">Done</button></div>` : '';
+  return `${banner}<section class="pl-hero"><div class="pl-herol"><small>${label(sel).toUpperCase()}</small><h2>${hi}, <em>${esc(H.name || '')}</em>.</h2>${quote}
+    <div class="pl-qbtns"><button class="pl-x" data-act="hshuf" title="Another">🔀</button><button class="pl-x" data-act="hedit" title="Edit">✏️</button></div></div>
+    <div class="pl-pct"><b>${progress()}%</b><small>Daily progress</small><i><u style="width:${progress()}%"></u></i></div></section>${edit}`;
+}
+function bannerFile(f) { if (!f) return; const r = new FileReader(); r.onload = () => { const im = new Image(); im.onload = () => {
+  const W = 1600, Hh = 400, c = document.createElement('canvas'); c.width = W; c.height = Hh; const x = c.getContext('2d'), s = Math.max(W / im.width, Hh / im.height), w = im.width * s, h = im.height * s;
+  x.drawImage(im, (W - w) / 2, (Hh - h) / 2, w, h); let q = .8, out = c.toDataURL('image/jpeg', q); while (out.length > 220000 && q > .3) { q -= .1; out = c.toDataURL('image/jpeg', q); }
+  plan(BANR).img = out; touch(BANR); save(); render(); }; im.src = r.result; }; r.readAsDataURL(f); }
 const tasks = () => P.tasks[sel] || (P.tasks[sel] = []);
 const fit = d => P.fit[d || sel] || {};
 const chk = (p, c) => `<input type="checkbox" data-p="${p}" data-r="1" ${getp(p) ? 'checked' : ''}${c || ''}>`;
@@ -234,8 +278,7 @@ const V = {
   today() {
     const h = new Date().getHours(), pct = progress(), hab = P.hab[sel] || {};
     const moods = ['😔', '😐', '🙂', '😊'];
-    return `<section class="pl-hero"><div><h2>${h < 12 ? 'Good morning.' : h < 18 ? 'Good afternoon.' : 'Good evening.'}</h2><p>${label(sel)}. Let's make today count.</p></div>
-      <div class="pl-pct"><b>${pct}%</b><small>Daily progress</small><i><u style="width:${pct}%"></u></i></div></section>${weekStrip()}
+    return `${heroHtml()}${weekStrip()}
       <div class="pl-grid">
       <div class="pl-card"><h3>Today's tasks</h3>${taskList()}</div>
       <div class="pl-card"><h3>Workout</h3>${[...LIFT, ...P.custom.map(c => [c.k, c.n])].map(([k, n]) => `<label class="pl-row">${chk(`fit.@.chk.${k}`)}<span class="${fit().chk?.[k] ? 'done' : ''}">${esc(n)}</span></label>`).join('')}<p class="pl-link"><a href="#" data-act="go" data-v="fitness">Open fitness log</a></p></div>
@@ -397,6 +440,12 @@ document.addEventListener('click', e => {
   else if (a === 'cal') cal = new Date(cal.getFullYear(), cal.getMonth() + +b.dataset.v, 1);
   else if (a === 'addtask') { const v = $('#nt').value.trim(); if (!v) return; tasks().push({ t: v, x: false }); save(); }
   else if (a === 'deltask') { tasks().splice(i, 1); save(); }
+  else if (a === 'hedit') heroEdit = !heroEdit;
+  else if (a === 'hshuf') { heroShuffle(); save(); }
+  else if (a === 'hfav') { P.hero.items[i].fav = P.hero.items[i].fav ? 0 : 1; save(); }
+  else if (a === 'hdel') { P.hero.items.splice(i, 1); P.hero.pick = null; save(); }
+  else if (a === 'hadd') { const t = $('#hq').value.trim(); if (!t) return; P.hero.items.push({ k: $('#hk').value, t, a: $('#ha').value.trim() }); save(); }
+  else if (a === 'bandel') { delete plan(BANR).img; touch(BANR); save(); }
   else if (a === 'addrem') { const v = $('#nr').value.trim(); if (!v) return; P.rem.push(v); save(); }
   else if (a === 'delrem') { P.rem.splice(i, 1); save(); }
   else if (a === 'mood') { P.mood[sel] = +b.dataset.v; save(); }
@@ -448,6 +497,7 @@ function onEdit(e) {
 }
 document.addEventListener('input', e => { if (e.target.type !== 'checkbox') onEdit(e); });
 document.addEventListener('change', onEdit);
+document.addEventListener('change', e => { if (e.target.id === 'bnr') bannerFile(e.target.files[0]); });
 document.addEventListener('input', e => { if (e.target.id === 'bs') bq = e.target.value; });
 
 document.addEventListener('DOMContentLoaded', () => {
