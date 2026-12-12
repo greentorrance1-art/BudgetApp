@@ -338,12 +338,23 @@ function jdHtml(j) {
     <div class="cp-chips">${j.remote ? '<span class="cp-chip ok">Remote mentioned</span>' : ''}${j.hybrid ? '<span class="cp-chip">Hybrid mentioned</span>' : ''}${j.onsite ? '<span class="cp-chip">On-site mentioned</span>' : ''}${j.oncall ? '<span class="cp-chip bad">On-call or after hours</span>' : ''}${j.weekend ? '<span class="cp-chip bad">Weekends or holidays</span>' : ''}${j.shift ? '<span class="cp-chip">Shifts</span>' : ''}${j.yrs != null ? `<span class="cp-chip ${j.yrs >= 3 ? 'bad' : ''}">${j.yrs}+ years mentioned</span>` : ''}</div>
     ${j.pay.length ? `<small>Pay text found: ${esc(j.pay.join(', '))}</small>` : ''}<small>This is a keyword comparison, not a guarantee. Read the posting yourself.</small></div>`;
 }
+function code(t) { return esc(t).replace(/`([^`]+)`/g, '<code>$1</code>'); }
 function vLabs(c) {
-  return `<div class="pl-card"><h3>Technical lab center</h3><p class="pl-empty">Built for your 2022 MacBook Air (M2, 8GB RAM): one virtual machine at a time, about 4GB of RAM for it, and free software only. Each lab produces something you can show on GitHub and your resume.</p></div>` +
+  return `<div class="pl-card"><h3>Technical lab center</h3><p class="pl-empty">Built for your 2022 MacBook Air (M2, 8GB RAM): one virtual machine at a time, about 4GB of RAM for it, and free software only. Each lab produces something you can show on GitHub and your resume. Do the labs in order.</p></div>` +
     D.labs.map(l => { const s = c.labs[l.id] || {}, b = 'career.labs.' + l.id + '.';
+      let n = 0; const total = l.sections.reduce((a, x) => a + x.s.length, 0);
+      const done = Object.values(s.steps || {}).filter(Boolean).length;
+      const secs = l.sections.map(sec => `<h4>${esc(sec.h)}</h4>` + sec.s.map(st => { const i = n++;
+        return `<label class="pl-row cp-step"><input type="checkbox" data-p="${b}steps.${i}" data-r="1" ${s.steps && s.steps[i] ? 'checked' : ''}><span>${code(st)}</span></label>`; }).join('')).join('');
       return `<div class="pl-card"><div class="pl-row"><h3 style="margin:0">${esc(l.t)}</h3><span class="cp-chip ${s.done ? 'ok' : ''}">${s.done ? 'Complete' : 'Due ' + fmt(c.tasks.find(t => t.lab === l.id).due)}</span></div>
-      <p>${esc(l.goal)}</p><h4>Software</h4><ul>${l.soft.map(x => `<li>${esc(x)}</li>`).join('')}</ul><h4>What you will produce</h4><ul>${l.out.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-      <h4>Steps</h4>${l.steps && l.steps.length ? l.steps.map((st, i) => `<label class="pl-row"><input type="checkbox" data-p="${b}steps.${i}" data-r="1" ${s.steps && s.steps[i] ? 'checked' : ''}><span>${esc(st)}</span></label>`).join('') : '<p class="pl-empty">The step-by-step guide for this lab is added in the next update.</p>'}
+      <p><b>About ${esc(l.time)}.</b> ${esc(l.goal)}</p><p class="pl-empty">${esc(l.why)}</p>
+      <h4>Free software you need</h4><ul>${l.soft.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <h4>Read before you start</h4><ul>${l.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <h4>Links</h4><ul>${l.links.map(x => `<li><a href="${esc(x[1])}" target="_blank" rel="noopener">${esc(x[0])}</a></li>`).join('')}</ul>
+      <h4>What you will produce</h4><ul>${l.out.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div class="pl-row"><h4 style="margin:12px 0 0">Steps</h4><span class="cp-chip">${done} of ${total} done</span></div>${secs}
+      <h4>If something goes wrong</h4><ul>${l.tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <h4>Resume bullet (edit so it is true for you)</h4><p class="cp-jd">${esc(l.resume)}</p>
       <h4>Document your results</h4>${TA(b + 'notes', 'What you did, what broke, how you fixed it', 4)}<div class="pl-two"><label>GitHub link${P_(b + 'gh', 'https://github.com/...')}</label><label>Evidence (screenshot file names)${P_(b + 'ev', '')}</label></div>
       <label class="pl-row"><input type="checkbox" data-p="${b}done" data-r="1" ${s.done ? 'checked' : ''}><span>Mark this lab complete</span></label></div>`; }).join('');
 }
