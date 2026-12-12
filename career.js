@@ -1,0 +1,427 @@
+// career.js — Career Path tab. Uses the planner's state (P.career) so everything saves and syncs with the rest of the planner.
+(() => {
+const PL = window.PL, D = window.CDATA;
+if (!PL || !D) { console.warn('[career] planner or data missing'); return; }
+const { esc, todayS, pd, addDays } = PL;
+const P = () => PL.P();
+const FLOOR = 54080, PREF_LO = 58240, PREF_HI = 66560; // $26/hr, $28/hr, $32/hr
+const STATUS = ['Saved', 'Applied', 'Screening', 'Interview', 'Offer', 'Rejected', 'Withdrawn'];
+const AREAS = ['Security+', 'Lab', 'Portfolio', 'Applications', 'Interviews', 'WGU', 'Offer'];
+const SUBS = [['today', 'Today'], ['road', 'Roadmap'], ['sec', 'Security+'], ['apps', 'Applications'], ['labs', 'Labs'], ['qual', 'Qualifications']];
+const applied = a => !!(a.status && a.status !== 'Saved' && (a.co || '').trim());
+const dayDiff = (a, b) => Math.round((pd(b) - pd(a)) / 864e5);
+const fmt = (s, o) => s ? pd(s).toLocaleDateString('en-US', o || { month: 'short', day: 'numeric' }) : '';
+const money = n => '$' + Math.round(n).toLocaleString('en-US');
+const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+
+// ---------- seed ----------
+let tid = 0;
+const T = (t, area, due, extra) => ({ id: 't' + (++tid), t, area, due, x: false, ...extra });
+function seed() {
+  const apps = [[5, '2026-12-15'], [10, '2026-12-20'], [15, '2026-12-23'], [25, '2026-12-31'], [40, '2027-01-07'], [55, '2027-01-14'], [70, '2027-01-21'], [90, '2027-01-31'], [120, '2027-02-28']];
+  return {
+    v: 1, target: '2027-01-31', sub: 'today', lv: 1,
+    sec: { ver: '701', booked: false, exam: '', plan: '2027-01-02', voucher: false, site: '', passed: false, objs: {}, quiz: {}, qd: {}, scores: [], fc: {}, notes: '' },
+    tasks: [
+      T('Choose a Security+ exam date and book it (voucher and testing slot)', 'Security+', '2026-12-14'),
+      T('Resume version 1: ready to apply with', 'Portfolio', '2026-12-13'),
+      T('Lab 1: Windows Enterprise Support', 'Lab', '2026-12-15', { lab: 'lab1' }),
+      T('Lab 2: Identity and Access Management', 'Lab', '2026-12-20', { lab: 'lab2' }),
+      T('Lab 3: Corporate Help Desk (10 incidents)', 'Lab', '2026-12-23', { lab: 'lab3' }),
+      T('Security+ practice exam #1: take it and log the score', 'Security+', '2026-12-26'),
+      T('Review weak areas from practice exam #1', 'Security+', '2026-12-28'),
+      T('Lab 4: AI-Assisted Troubleshooting', 'Lab', '2026-12-29', { lab: 'lab4' }),
+      T('Security+ practice exam #2: take it and log the score', 'Security+', '2026-12-30'),
+      T('Final review: weak areas, acronyms, performance-based questions', 'Security+', '2027-01-01'),
+      T('Take the Security+ exam (SY0-701)', 'Security+', '2027-01-02', { sync: 'exam' }),
+      T('Publish GitHub portfolio with a README for each lab', 'Portfolio', '2026-12-31'),
+      T('Final resume with lab evidence and Security+', 'Portfolio', '2026-12-31'),
+      T('Confirm WGU received the Google certificate and the enrollment steps', 'WGU', '2026-12-19'),
+      T('Confirm financial aid award and earliest WGU start date', 'WGU', '2026-12-19'),
+      ...apps.map(([n, d]) => T('Reach ' + n + ' qualified applications', 'Applications', d, { auto: 'apps', n })),
+      T('Interview preparation: practice answers to the 12 core questions', 'Interviews', '2027-01-07'),
+      T('Recruiter outreach: contact 10 recruiters', 'Interviews', '2027-01-14'),
+      T('Technical interview practice: 2 mock sessions', 'Interviews', '2027-01-21'),
+      T('Target: written job offer', 'Offer', '2027-01-31', { sync: 'target' })
+    ],
+    daily: {}, hist: {}, apps: [], chk: { L1c0: true },
+    have: Object.fromEntries(D.skills.map(s => [s.k, !!s.have])),
+    qual: [
+      { n: 'Google IT Support Professional Certificate', s: 'have' }, { n: 'Google Data Analytics Certificate', s: 'have' },
+      { n: 'Customer service and professional sales experience', s: 'have' }, { n: 'Patient care experience (two clinical settings)', s: 'have' },
+      { n: 'CompTIA Security+', s: 'prog' }, { n: 'WGU Cybersecurity degree', s: 'plan' }, { n: 'Professional IT experience', s: 'need' }
+    ],
+    pay: Object.fromEntries(D.levels.map(l => [l.n, { lo: l.lo, hi: l.hi }])), ivq: {}, labs: {}
+  };
+}
+function ens() {
+  const p = P();
+  if (!p.career || !p.career.v) { p.career = seed(); PL.save(); }
+  const c = p.career;
+  // keep tasks with auto rules in step with the rest of the data
+  const sc = secDate(c), apCount = c.apps.filter(applied).length;
+  c.tasks.forEach(t => {
+    if (t.auto === 'apps') t.x = apCount >= t.n;
+    if (t.lab) t.x = !!(c.labs[t.lab] && c.labs[t.lab].done);
+    if (t.sync === 'exam' && c.sec.booked && c.sec.exam) t.due = c.sec.exam;
+    if (t.sync === 'target' && c.target) t.due = c.target;
+  });
+  if (c.sec.passed) c.chk.L1c1 = true;
+  return c;
+}
+const secDate = c => c.sec.booked && c.sec.exam ? c.sec.exam : c.sec.plan;
+
+// ---------- Security+ plan ----------
+const OBJ = D.objectives;
+function secAssign(c, date) {
+  const exam = secDate(c), left = dayDiff(date, exam), objs = c.sec.objs, isDone = o => !!(objs[o.id] && objs[o.id].done);
+  const open = OBJ.filter(o => !isDone(o)), doneToday = OBJ.filter(o => isDone(o) && objs[o.id].on === date);
+  const remain = open.length + doneToday.length;
+  if (!remain) return { phase: 'practice', ids: [] };
+  const reserve = 4, per = Math.max(1, Math.ceil(remain / Math.max(1, left - reserve)));
+  const ids = [...doneToday, ...open.slice(0, Math.max(0, per - doneToday.length))].map(o => o.id).sort((x, y) => OBJ.findIndex(o => o.id === x) - OBJ.findIndex(o => o.id === y));
+  return { phase: left <= reserve ? 'crunch' : 'study', ids };
+}
+const qToday = (c, d) => (c.sec.qd[d] && c.sec.qd[d].n) || 0;
+
+// ---------- daily items ----------
+function dailyItems(c, d) {
+  const items = [], dl = c.daily[d] || {}, as = secAssign(c, d);
+  const sd = c.sec.passed ? null : as;
+  if (sd) {
+    if (sd.ids.length) items.push({ k: 'secstudy', label: 'Security+ study: ' + sd.ids.join(', '), auto: true, done: sd.ids.every(id => c.sec.objs[id] && c.sec.objs[id].done), sub: 'sec' });
+    else items.push({ k: 'secpx', label: 'Security+: practice exam or weak-area review', done: !!dl.secpx, sub: 'sec' });
+    items.push({ k: 'secq', label: 'Security+: answer 10 practice questions (' + Math.min(10, qToday(c, d)) + '/10)', auto: true, done: qToday(c, d) >= 10, sub: 'sec' });
+  }
+  const lab = c.tasks.find(t => t.lab && !t.x);
+  items.push({ k: 'tech', label: 'Technical practice, 60 min' + (lab ? ': ' + lab.t : ''), done: !!dl.tech, sub: lab ? 'labs' : null });
+  const n = c.apps.filter(a => a.date === d && applied(a)).length;
+  items.push({ k: 'apps', label: 'Submit 2 to 3 qualified applications (' + n + ' today)', auto: true, done: n >= 2, sub: 'apps' });
+  items.push({ k: 'doc', label: 'Write down the technical work you did today', done: !!dl.doc });
+  if (pd(d).getDay() === 0) items.push({ k: 'review', label: 'Sunday weekly progress review', done: !!dl.review });
+  c.apps.forEach((a, i) => { if (a.status === 'Applied' && fuDate(a) && fuDate(a) <= d && !a.fuDone) items.push({ k: 'fu' + i, label: 'Follow up: ' + (a.co || 'application'), done: false, fu: i }); });
+  return items;
+}
+function dueTasks(c, d) {
+  const open = c.tasks.map((t, i) => ({ ...t, i })).filter(t => !t.x && t.due);
+  const over = open.filter(t => t.due < d).sort((a, b) => a.due.localeCompare(b.due));
+  const today = open.filter(t => t.due === d);
+  const soon = open.filter(t => t.due > d && t.due <= addDays(d, 2)).sort((a, b) => a.due.localeCompare(b.due));
+  return { over, today, soon };
+}
+const fuDate = a => a.fu || (a.date && a.status === 'Applied' ? addDays(a.date, 7) : '');
+function logToday(c) {
+  const d = todayS(), it = dailyItems(c, d), v = [it.filter(x => x.done).length, it.length];
+  if (!c.hist[d] || c.hist[d][0] !== v[0] || c.hist[d][1] !== v[1]) { c.hist[d] = v; PL.save(); }
+}
+const dayDone = (c, d) => { const h = c.hist[d]; return !!(h && h[1] && h[0] === h[1]); };
+function streak(c) { let n = 0, d = todayS(); if (!dayDone(c, d)) d = addDays(d, -1); while (dayDone(c, d)) { n++; d = addDays(d, -1); } return n; }
+function weekPct(c) { const t = pd(todayS()), mon = addDays(todayS(), -((t.getDay() + 6) % 7)); let a = 0, b = 0; for (let i = 0; i < 7; i++) { const h = c.hist[addDays(mon, i)]; if (h) { a += h[0]; b += h[1]; } } return pct(a, b); }
+
+// ---------- stats ----------
+const lvItems = (l) => [['s', l.s], ['c', l.c], ['p', l.p], ['m', l.m]].flatMap(([k, a]) => a.map((t, i) => ({ key: 'L' + l.n + k + i, t, k })));
+const lvPct = (c, l) => { const it = lvItems(l); return pct(it.filter(x => c.chk[x.key]).length, it.length); };
+function curLevel(c) { return D.levels.find(l => lvPct(c, l) < 100) || D.levels[4]; }
+function xp(c) {
+  const objs = Object.values(c.sec.objs).filter(o => o.done).length, q = Object.values(c.sec.quiz).filter(x => x.ok).length;
+  const apps = c.apps.filter(applied).length, iv = c.apps.filter(a => a.ivDate || ['Interview', 'Offer'].includes(a.status)).length;
+  const days = Object.keys(c.hist).filter(d => dayDone(c, d)).length, done = c.tasks.filter(t => t.x && !t.auto).length;
+  return objs * 5 + q + apps * 15 + iv * 25 + days * 20 + done * 10;
+}
+function secStats(c) {
+  const dom = D.domains.map(dm => {
+    const os = OBJ.filter(o => o.d === dm.n), st = os.filter(o => c.sec.objs[o.id] && c.sec.objs[o.id].done).length;
+    const qs = D.questions.filter(q => q.d === dm.n && c.sec.quiz[q.id]), ok = qs.filter(q => c.sec.quiz[q.id].ok).length;
+    const cf = os.map(o => +(c.sec.objs[o.id] && c.sec.objs[o.id].conf) || 0).filter(Boolean);
+    return { ...dm, total: os.length, studied: st, answered: qs.length, correct: ok, acc: qs.length ? pct(ok, qs.length) : null, conf: cf.length ? cf.reduce((a, b) => a + b, 0) / cf.length : null };
+  });
+  const studied = dom.reduce((n, x) => n + x.studied, 0), ans = dom.reduce((n, x) => n + x.answered, 0), cor = dom.reduce((n, x) => n + x.correct, 0);
+  return { dom, studied, ans, cor, acc: ans ? pct(cor, ans) : null };
+}
+const scorePct = s => s.scale === '100' ? +s.score : +s.score / 900 * 100;
+function readiness(c) {
+  const st = secStats(c), last = c.sec.scores.filter(s => s.score !== '' && s.score != null).slice(-2), checks = [];
+  checks.push({ ok: st.studied === OBJ.length, t: 'All ' + OBJ.length + ' objectives studied (' + st.studied + ' done)' });
+  checks.push({ ok: st.ans >= 40 && st.acc >= 80, t: 'Quiz accuracy 80% or higher over at least 40 questions' + (st.ans ? ' (now ' + st.acc + '% over ' + st.ans + ')' : ' (none answered yet)') });
+  const weak = st.dom.filter(x => x.answered >= 5 && x.acc < 70);
+  checks.push({ ok: !weak.length && st.ans >= 40, t: 'No domain below 70% on quiz questions' + (weak.length ? ' (' + weak.map(x => 'D' + x.n).join(', ') + ' below)' : '') });
+  const avg = last.length ? last.reduce((n, s) => n + scorePct(s), 0) / last.length : null;
+  checks.push({ ok: last.length >= 2 && avg >= 83.3 + 5, t: 'Last two practice exams average at least 88% (passing is 750 of 900, about 83%)' + (avg != null ? ' (now ' + Math.round(avg) + '%)' : ' (no practice exams logged)') });
+  const n = checks.filter(x => x.ok).length;
+  let label = 'Not ready yet', cls = 'bad';
+  if (n === 4) { label = 'Ready to test'; cls = 'ok'; } else if (n >= 3 || (st.studied >= 24 && last.length)) { label = 'Close: fix the open items'; cls = 'mid'; } else if (st.studied >= 14) { label = 'On track, keep going'; cls = 'mid'; }
+  return { checks, label, cls, n };
+}
+function weakList(c) {
+  const out = [], st = secStats(c);
+  st.dom.forEach(x => { if (x.answered >= 5 && x.acc < 70) out.push({ d: x.n, t: 'Domain ' + x.n + ' quiz accuracy is ' + x.acc + '%', why: 'quiz' }); });
+  OBJ.forEach(o => { const s = c.sec.objs[o.id] || {}; if (s.done && s.conf && s.conf <= 2) out.push({ d: o.d, t: o.id + ' ' + o.t, why: 'You rated confidence ' + s.conf + '/5' }); });
+  const missed = D.questions.filter(q => c.sec.quiz[q.id] && !c.sec.quiz[q.id].ok);
+  if (missed.length) out.push({ d: 0, t: missed.length + ' question' + (missed.length > 1 ? 's' : '') + ' answered wrong most recently', why: 'review' });
+  return out;
+}
+
+// ---------- JD matcher ----------
+function jdAnalyze(c, text) {
+  if (!text || text.length < 20) return null;
+  const hit = D.skills.filter(s => new RegExp(s.re, 'i').test(text)), have = hit.filter(s => c.have[s.k]), gap = hit.filter(s => !c.have[s.k]);
+  const yrs = [...text.matchAll(/(\d+)\s*\+?\s*(?:-\s*\d+\s*)?years?/gi)].map(m => +m[1]).filter(n => n < 15);
+  const pay = [...text.matchAll(/\$\s?(\d{2,3}(?:,\d{3})?(?:\.\d+)?)\s*(k|\/\s*h(?:ou)?r|per hour|an hour|\/\s*yr|per year|annually)?/gi)].slice(0, 4).map(m => m[0].trim());
+  return { hit, have, gap, pct: hit.length ? pct(have.length, hit.length) : null, yrs: yrs.length ? Math.max(...yrs) : null, pay,
+    remote: /\bremote\b|work from home|wfh|telecommut/i.test(text), hybrid: /hybrid/i.test(text), onsite: /on-?site|in[- ]office|in person/i.test(text),
+    oncall: /on-?call|after[- ]hours|rotating/i.test(text), weekend: /weekend|saturday|sunday|holiday/i.test(text), shift: /shift|nights?|overnight/i.test(text) };
+}
+const annual = a => { const lo = +a.payLo || 0, hi = +a.payHi || 0, m = a.payType === 'hr' ? 2080 : 1; return { lo: lo * m, hi: hi * m }; };
+
+// ---------- helpers for HTML ----------
+const P_ = (path, ph, cls, type, extra) => `<input ${type ? `type="${type}"` : ''} class="${cls || ''}" data-p="${path}" placeholder="${ph || ''}" value="${esc(PL.getp(path))}" ${extra || ''}>`;
+const TA = (path, ph, rows) => `<textarea data-p="${path}" rows="${rows || 3}" placeholder="${ph || ''}">${esc(PL.getp(path))}</textarea>`;
+const SEL = (path, opts, r) => `<select data-p="${path}" ${r ? 'data-r="1"' : ''}>${opts.map(o => { const [v, n] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${PL.getp(path) === v ? 'selected' : ''}>${esc(n)}</option>`; }).join('')}</select>`;
+const bar = p => `<i class="cp-bar"><u style="width:${Math.max(0, Math.min(100, p))}%"></u></i>`;
+const B = (act, label, attrs, cls) => `<button class="pl-btn ${cls || ''}" data-act="${act}" ${attrs || ''}>${label}</button>`;
+
+// ---------- dashboard ----------
+function dashboard(c) {
+  const t = todayS(), it = dailyItems(c, t), dn = it.filter(x => x.done).length, lv = curLevel(c), lp = lvPct(c, lv);
+  const exam = secDate(c), left = dayDiff(t, exam), st = secStats(c);
+  const labs = c.tasks.filter(x => x.lab), labsDone = labs.filter(x => x.x).length;
+  const apps = c.apps.filter(applied).length, nextAp = c.tasks.filter(x => x.auto === 'apps' && !x.x).sort((a, b) => a.due.localeCompare(b.due))[0];
+  const ivs = c.apps.filter(a => a.ivDate && a.ivDate >= t && !a.ivDone).length;
+  const q = c.qual, qh = q.filter(x => x.s === 'have').length;
+  const next = c.tasks.filter(x => !x.x && x.due).sort((a, b) => a.due.localeCompare(b.due))[0];
+  const over = c.tasks.filter(x => !x.x && x.due && x.due < t).length;
+  const tl = dayDiff(t, c.target);
+  const tile = (h, big, sub, extra) => `<div class="cp-tile"><small>${h}</small><b>${big}</b><span>${sub || ''}</span>${extra || ''}</div>`;
+  return `<section class="cp-dash"><div class="cp-dhead"><div><small>CAREER PATH</small><h2>Level ${lv.n}: ${esc(lv.t)}</h2><span class="cp-sal">${money(c.pay[lv.n].lo * 1000)} to ${money(c.pay[lv.n].hi * 1000)} target range</span></div>
+    <div class="cp-xp"><b>${xp(c)} XP</b>${bar(lp)}<small>${lp}% of Level ${lv.n} complete</small></div></div>
+    <div class="cp-chips"><span class="cp-chip ${streak(c) ? 'ok' : ''}">🔥 ${streak(c)} day streak</span><span class="cp-chip">Week ${weekPct(c)}%</span><span class="cp-chip ${over ? 'bad' : 'ok'}">${over ? over + ' overdue' : 'Nothing overdue'}</span></div>
+    <div class="cp-tiles">
+    ${tile("Today's assignments", dn + '/' + it.length, 'done today', bar(pct(dn, it.length)))}
+    ${tile('Security+ countdown', c.sec.passed ? 'Passed' : left + ' days', c.sec.passed ? 'Great work' : (c.sec.booked && c.sec.exam ? 'Booked: ' + fmt(exam) : 'Not booked. Plan: ' + fmt(exam)))}
+    ${tile('Technical labs', labsDone + '/' + labs.length, 'labs complete', bar(pct(labsDone, labs.length)))}
+    ${tile('Applications submitted', apps, nextAp ? 'Next goal: ' + nextAp.n + ' by ' + fmt(nextAp.due) : 'All checkpoints met')}
+    ${tile('Interviews scheduled', ivs, ivs ? 'upcoming' : 'none yet')}
+    ${tile('Qualifications', qh + '/' + q.length, 'in hand')}
+    ${tile('Next milestone', next ? esc(next.t.length > 46 ? next.t.slice(0, 44) + '…' : next.t) : 'None', next ? 'Due ' + fmt(next.due) : '')}
+    ${tile('Target employment date', tl >= 0 ? tl + ' days' : 'Past', fmt(c.target, { month: 'short', day: 'numeric', year: 'numeric' }), `<input type="date" class="cp-mini" data-p="career.target" data-r="1" value="${c.target}">`)}
+    ${tile('Security+ readiness', readiness(c).label, st.studied + '/' + OBJ.length + ' objectives')}
+    </div></section>`;
+}
+
+// ---------- views ----------
+function vToday(c) {
+  const t = todayS(), it = dailyItems(c, t), { over, today, soon } = dueTasks(c, t), as = secAssign(c, t);
+  const row = x => `<label class="pl-row"><input type="checkbox" ${x.done ? 'checked' : ''} ${x.auto ? 'disabled' : ''} ${x.fu !== undefined ? `data-act="c-fudone" data-i="${x.fu}"` : (x.auto ? '' : `data-p="career.daily.${t}.${x.k}" data-r="1"`)}><span class="${x.done ? 'done' : ''}">${esc(x.label)}</span>${x.sub ? `<button class="pl-x" data-act="c-sub" data-v="${x.sub}" title="Open">›</button>` : ''}</label>`;
+  const trow = (x, od) => `<div class="pl-row"><input type="checkbox" data-p="career.tasks.${x.i}.x" data-r="1" ${x.auto || x.lab ? 'disabled' : ''}><span>${esc(x.t)} <small class="${od ? 'cp-late' : ''}">${od ? 'overdue ' + dayDiff(x.due, t) + ' d (was ' + fmt(x.due) + ')' : 'due ' + (x.due === t ? 'today' : fmt(x.due))} · ${x.area}</small></span>${od ? `<button class="pl-x" data-act="c-snooze" data-i="${x.i}" data-n="0" title="Move to today">today</button><button class="pl-x" data-act="c-snooze" data-i="${x.i}" data-n="1" title="Move to tomorrow">+1</button>` : ''}</div>`;
+  const objs = as.ids.map(id => OBJ.find(o => o.id === id)).map(o => `<div class="cp-obj"><label class="pl-row"><input type="checkbox" data-act="c-obj" data-id="${o.id}" ${c.sec.objs[o.id] && c.sec.objs[o.id].done ? 'checked' : ''}><span><b>${o.id}</b> ${esc(o.t)}</span></label><small>${esc(o.k)}</small></div>`).join('');
+  const up = c.tasks.map((x, i) => ({ ...x, i })).filter(x => !x.x && x.due > addDays(t, 2) && x.due <= addDays(t, 14)).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 6);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6)).map(d => { const h = c.hist[d]; return `<div class="cp-day ${dayDone(c, d) ? 'ok' : h ? 'part' : ''}"><small>${pd(d).toLocaleDateString('en-US', { weekday: 'short' })}</small><b>${h ? h[0] + '/' + h[1] : '-'}</b></div>`; }).join('');
+  const st = secStats(c), apps = c.apps.filter(applied).length, daysDone = Object.keys(c.hist).filter(d => dayDone(c, d)).length;
+  return `<div class="pl-grid">
+    <div class="pl-card" style="grid-column:span 2"><h3>Today: ${fmt(t, { weekday: 'long', month: 'long', day: 'numeric' })}</h3>
+      ${over.length ? `<div class="cp-over"><h4>Overdue, do these first</h4>${over.map(x => trow(x, true)).join('')}</div>` : ''}
+      <h4>Daily routine</h4>${it.map(row).join('')}
+      ${as.ids.length ? `<h4>Security+ objectives to study today</h4>${objs}<p class="pl-link"><a href="#" data-act="c-sub" data-v="sec">Open Security+ center</a></p>` : ''}
+      <h4>Due today and next two days</h4>${[...today, ...soon].map(x => trow(x, false)).join('') || '<p class="pl-empty">Nothing else due. Use the extra time on Security+ practice.</p>'}</div>
+    <div class="pl-card"><h3>Last 7 days</h3><div class="cp-days">${days}</div><p class="pl-empty">Streak: ${streak(c)} days. This week: ${weekPct(c)}%.</p>
+      <h4>Coming up (14 days)</h4>${up.map(x => `<div class="pl-row"><span>${esc(x.t)}</span><small>${fmt(x.due)}</small></div>`).join('') || '<p class="pl-empty">Nothing else this fortnight.</p>'}
+      <h4>Accomplishments</h4><div class="cp-stats"><div><b>${st.studied}</b><small>objectives</small></div><div><b>${st.ans}</b><small>questions</small></div><div><b>${st.acc == null ? '-' : st.acc + '%'}</b><small>accuracy</small></div><div><b>${apps}</b><small>applications</small></div><div><b>${c.tasks.filter(x => x.lab && x.x).length}</b><small>labs</small></div><div><b>${daysDone}</b><small>full days</small></div></div></div></div>
+    ${badges(c)}`;
+}
+function badges(c) {
+  const st = secStats(c), apps = c.apps.filter(applied).length, iv = c.apps.some(a => a.ivDate || a.status === 'Interview');
+  const list = [['First application', apps >= 1], ['10 applications', apps >= 10], ['25 applications', apps >= 25], ['First lab done', c.tasks.some(x => x.lab && x.x)], ['All 4 labs', c.tasks.filter(x => x.lab).every(x => x.x)], ['7-day streak', streak(c) >= 7],
+    ['Security+ half studied', st.studied >= 14], ['Security+ fully studied', st.studied === OBJ.length], ['Exam booked', c.sec.booked], ['Security+ passed', c.sec.passed], ['First interview', iv], ['Job offer', c.apps.some(a => a.status === 'Offer')]];
+  return `<div class="pl-card"><h3>Badges</h3><div class="cp-badges">${list.map(([n, ok]) => `<span class="cp-badge ${ok ? 'on' : ''}">${ok ? '★' : '☆'} ${n}</span>`).join('')}</div></div>`;
+}
+function vRoad(c) {
+  const sel = D.levels.find(l => l.n === c.lv) || D.levels[0], cur = curLevel(c);
+  const nodes = D.levels.map((l, i) => { const p = lvPct(c, l); return `<button class="cp-node ${l.n === c.lv ? 'sel' : ''} ${l.n === cur.n ? 'cur' : ''} ${l.n > cur.n ? 'lock' : ''}" data-act="c-lv" data-v="${l.n}"><span class="cp-ring" style="--p:${p}"><b>${l.n}</b></span><em>${esc(l.t)}</em><small>${money(c.pay[l.n].lo * 1000)} to ${money(c.pay[l.n].hi * 1000)}</small><small>${p}%</small></button>${i < 4 ? '<span class="cp-link"></span>' : ''}`; }).join('');
+  const cols = [['s', 'Required skills'], ['c', 'Recommended certifications'], ['p', 'Practical projects'], ['m', 'Experience milestones']];
+  const it = lvItems(sel);
+  return `<div class="pl-card"><h3>Five-year roadmap</h3><p class="pl-empty">Salary ranges are adjustable targets, not guaranteed outcomes. Tap a level to see what it takes. You are on Level ${cur.n}.</p><div class="cp-path">${nodes}</div></div>
+    <div class="pl-card"><div class="pl-row"><h3 style="margin:0">Level ${sel.n}: ${esc(sel.t)}</h3><b>${lvPct(c, sel)}%</b></div>${bar(lvPct(c, sel))}
+    <div class="pl-two"><label>Target low ($K)<input type="number" data-p="career.pay.${sel.n}.lo" data-r="1" value="${c.pay[sel.n].lo}"></label><label>Target high ($K)<input type="number" data-p="career.pay.${sel.n}.hi" data-r="1" value="${c.pay[sel.n].hi}"></label></div></div>
+    <div class="pl-grid cp-four">${cols.map(([k, n]) => { const xs = it.filter(x => x.k === k); return `<div class="pl-card"><h3>${n}</h3><small>${xs.filter(x => c.chk[x.key]).length} of ${xs.length}</small>${xs.map(x => `<label class="pl-row"><input type="checkbox" data-p="career.chk.${x.key}" data-r="1" ${c.chk[x.key] ? 'checked' : ''}><span class="${c.chk[x.key] ? 'done' : ''}">${esc(x.t)}</span></label>`).join('')}</div>`; }).join('')}</div>`;
+}
+
+// quiz / flashcards session state (not saved)
+let QZ = null, FC = null, secOpen = 0;
+const shuf = a => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+function startQuiz(c, d) {
+  let pool = D.questions.filter(q => d === 'all' || d === 'miss' ? true : q.d === +d);
+  if (d === 'miss') pool = pool.filter(q => c.sec.quiz[q.id] && !c.sec.quiz[q.id].ok);
+  const fresh = pool.filter(q => !c.sec.quiz[q.id]), rest = pool.filter(q => c.sec.quiz[q.id]);
+  const ids = [...shuf(fresh), ...shuf(rest)].slice(0, 10).map(q => q.id);
+  QZ = ids.length ? { ids, i: 0, pick: null, ok: 0, order: null, d } : { empty: true };
+  if (QZ.ids) QZ.order = shuf([0, 1, 2, 3]);
+}
+function vQuiz(c) {
+  if (!QZ) return '';
+  if (QZ.empty) return `<div class="pl-card"><h3>Practice questions</h3><p class="pl-empty">No questions match. Try another domain.</p>${B('c-qend', 'Close')}</div>`;
+  if (QZ.i >= QZ.ids.length) return `<div class="pl-card"><h3>Round complete</h3><b class="pl-big">${QZ.ok} / ${QZ.ids.length}</b><p class="pl-empty">Saved to your progress. Missed questions come back in "Review missed".</p>${B('c-qend', 'Done')}</div>`;
+  const q = D.questions.find(x => x.id === QZ.ids[QZ.i]), ans = QZ.pick != null;
+  return `<div class="pl-card cp-quiz"><div class="pl-row"><h3 style="margin:0">Question ${QZ.i + 1} of ${QZ.ids.length}</h3><small>Domain ${q.d}</small></div><p class="cp-q">${esc(q.q)}</p>
+    ${QZ.order.map(oi => `<button class="cp-opt ${ans ? (oi === q.c ? 'ok' : oi === QZ.pick ? 'bad' : '') : ''}" ${ans ? 'disabled' : ''} data-act="c-qpick" data-i="${oi}">${esc(q.a[oi])}</button>`).join('')}
+    ${ans ? `<p class="cp-exp"><b>${QZ.pick === q.c ? 'Correct.' : 'Not quite.'}</b> ${esc(q.e)}</p>${B('c-qnext', QZ.i + 1 >= QZ.ids.length ? 'Finish' : 'Next', '', 'on')}` : ''}</div>`;
+}
+function vFlash(c) {
+  if (!FC) return '';
+  const f = D.flashcards.find(x => x.id === FC.ids[FC.i]);
+  if (!f) return `<div class="pl-card"><h3>Flashcards</h3><p class="pl-empty">Deck finished.</p>${B('c-fend', 'Close')}</div>`;
+  return `<div class="pl-card cp-flash"><div class="pl-row"><h3 style="margin:0">Card ${FC.i + 1} of ${FC.ids.length}</h3><small>Domain ${f.d}</small></div>
+    <button class="cp-card" data-act="c-fflip">${FC.flip ? esc(f.b) : '<b>' + esc(f.f) + '</b><small>Tap to see the answer</small>'}</button>
+    ${FC.flip ? `<div class="pl-add">${B('c-fgot', 'I knew it', '', 'on')}${B('c-fagain', 'Review again')}</div>` : ''}${B('c-fend', 'Close')}</div>`;
+}
+function vSec(c) {
+  const s = c.sec, st = secStats(c), rd = readiness(c), t = todayS(), left = dayDiff(t, secDate(c)), weak = weakList(c);
+  const booking = `<div class="pl-card"><h3>Exam countdown and booking</h3><b class="pl-big">${s.passed ? 'Passed' : left + ' days'}</b><small>${s.booked && s.exam ? 'Exam date ' + fmt(s.exam, { weekday: 'long', month: 'long', day: 'numeric' }) : 'Not booked. Planning date: ' + fmt(s.plan, { weekday: 'long', month: 'long', day: 'numeric' })}</small>
+    <label class="pl-row"><input type="checkbox" data-p="career.sec.voucher" data-r="1" ${s.voucher ? 'checked' : ''}><span>Voucher purchased (paid by you, not part of this app)</span></label>
+    <label class="pl-row"><input type="checkbox" data-p="career.sec.booked" data-r="1" ${s.booked ? 'checked' : ''}><span>Exam booked</span></label>
+    ${s.booked ? `<div class="pl-two"><label>Exam date<input type="date" data-p="career.sec.exam" data-r="1" value="${s.exam}"></label><label>Where<input data-p="career.sec.site" placeholder="Test center or online" value="${esc(s.site)}"></label></div>` : `<label>Planning date<input type="date" data-p="career.sec.plan" data-r="1" value="${s.plan}"></label>`}
+    <label class="pl-row"><input type="checkbox" data-act="c-passed" ${s.passed ? 'checked' : ''}><span>I passed Security+</span></label>
+    <p class="pl-empty">Exam format: up to 90 questions, 90 minutes, passing score 750 on a scale of 100 to 900.</p></div>`;
+  const ready = `<div class="pl-card"><h3>Exam readiness</h3><div class="cp-ready ${rd.cls}"><b>${rd.label}</b><small>${rd.n} of 4 checks passed</small></div>${rd.checks.map(x => `<div class="pl-row"><span>${x.ok ? '✅' : '⬜'} ${esc(x.t)}</span></div>`).join('')}<p class="pl-empty">Based only on your own entries. Practice exam scores vary by provider, so treat this as a guide.</p></div>`;
+  const doms = st.dom.map(x => `<div class="cp-dom"><div class="pl-row"><b>Domain ${x.n}: ${esc(x.t)}</b><small>${x.w}% of exam</small></div>${bar(pct(x.studied, x.total))}<small>${x.studied}/${x.total} studied${x.acc != null ? ' · quiz ' + x.acc + '% (' + x.answered + ')' : ''}${x.conf ? ' · confidence ' + x.conf.toFixed(1) + '/5' : ''}</small>
+    ${B('c-secopen', secOpen === x.n ? 'Hide objectives' : 'Objectives', 'data-v="' + x.n + '"')}${B('c-quiz', 'Quiz', 'data-v="' + x.n + '"')}
+    ${secOpen === x.n ? OBJ.filter(o => o.d === x.n).map(o => { const ob = s.objs[o.id] || {}; return `<div class="cp-obj"><label class="pl-row"><input type="checkbox" data-act="c-obj" data-id="${o.id}" ${ob.done ? 'checked' : ''}><span><b>${o.id}</b> ${esc(o.t)}</span><select class="cp-conf" data-act="c-conf" data-id="${o.id}">${['', 1, 2, 3, 4, 5].map(v => `<option value="${v}" ${(ob.conf || '') == v ? 'selected' : ''}>${v ? v + '/5' : 'rate'}</option>`).join('')}</select></label><small>${esc(o.k)}</small></div>`; }).join('') : ''}</div>`).join('');
+  const as = secAssign(c, t);
+  const today = `<div class="pl-card"><h3>Today's assignment</h3>${s.passed ? '<p class="pl-empty">Passed. Nothing to study.</p>' : as.ids.length ? as.ids.map(id => { const o = OBJ.find(x => x.id === id); return `<div class="cp-obj"><label class="pl-row"><input type="checkbox" data-act="c-obj" data-id="${o.id}" ${s.objs[o.id] && s.objs[o.id].done ? 'checked' : ''}><span><b>${o.id}</b> ${esc(o.t)}</span></label><small>${esc(o.k)}</small></div>`; }).join('') : '<p class="pl-empty">Study phase is complete. Take a full practice exam, log the score, then review weak areas.</p>'}
+    <div class="pl-add">${B('c-quiz', 'Start 10 questions', 'data-v="all"', 'on')}${B('c-quiz', 'Review missed', 'data-v="miss"')}${B('c-flash', 'Flashcards', 'data-v="all"')}</div>
+    <p class="pl-empty">${qToday(c, t)} questions answered today. ${D.questions.length} questions and ${D.flashcards.length} flashcards in this app.</p></div>`;
+  const scores = `<div class="pl-card"><h3>Practice exam scores</h3><p class="pl-empty">Enter real scores from practice exams you take. Nothing here is estimated.</p>
+    ${s.scores.map((x, i) => `<div class="pl-row cp-sc"><input type="date" data-p="career.sec.scores.${i}.d" value="${x.d || ''}"><input data-p="career.sec.scores.${i}.src" placeholder="Source" value="${esc(x.src || '')}"><input type="number" data-p="career.sec.scores.${i}.score" data-r="1" placeholder="Score" value="${x.score ?? ''}" style="width:80px"><select data-p="career.sec.scores.${i}.scale" data-r="1"><option value="900" ${x.scale !== '100' ? 'selected' : ''}>of 900</option><option value="100" ${x.scale === '100' ? 'selected' : ''}>%</option></select><button class="pl-x" data-act="c-delscore" data-i="${i}">×</button></div>`).join('')}
+    ${B('c-addscore', 'Add score')}</div>`;
+  const weakc = `<div class="pl-card"><h3>Weak areas</h3>${weak.map(w => `<div class="pl-row"><span>${esc(w.t)} <small>${esc(w.why)}</small></span>${w.d ? B('c-quiz', 'Quiz', 'data-v="' + w.d + '"') : B('c-quiz', 'Review', 'data-v="miss"')}</div>`).join('') || '<p class="pl-empty">Nothing flagged yet. Weak areas appear after you study and answer questions.</p>'}</div>`;
+  const res = `<div class="pl-card"><h3>Free study resources</h3>${D.resources.map(r => `<p class="pl-link"><a href="${r[1]}" target="_blank" rel="noopener">${esc(r[0])}</a></p>`).join('')}<small>Official exam: SY0-701 (English version retires June 11, 2027).</small></div>`;
+  return `${QZ ? vQuiz(c) : ''}${FC ? vFlash(c) : ''}<div class="pl-grid">${booking}${ready}${today}</div><div class="pl-grid">${scores}${weakc}${res}</div><div class="pl-card"><h3>Domain progress</h3><div class="cp-doms">${doms}</div></div>
+    <div class="pl-card"><h3>Study notes</h3>${TA('career.sec.notes', 'Notes, acronyms to memorize, things to review', 5)}</div>`;
+}
+
+let openApp = -1, fAll = 'All';
+function vApps(c) {
+  const t = todayS(), list = c.apps.map((a, i) => ({ a, i })).filter(x => fAll === 'All' || x.a.status === fAll).sort((x, y) => (y.a.date || '').localeCompare(x.a.date || ''));
+  const counts = STATUS.map(s => [s, c.apps.filter(a => a.status === s).length]);
+  const head = `<div class="pl-card"><div class="pl-row"><h3 style="margin:0">Applications</h3>${B('c-addapp', 'Add application', '', 'on')}</div>
+    <div class="pl-pills">${['All', ...STATUS].map(s => `<button class="${fAll === s ? 'on' : ''}" data-act="c-fapp" data-v="${s}">${s}${s !== 'All' ? ' ' + (counts.find(x => x[0] === s)[1]) : ' ' + c.apps.length}</button>`).join('')}</div>
+    <p class="pl-empty">Your minimum is ${money(FLOOR)} a year ($26/hr). Preferred is ${money(PREF_LO)} to ${money(PREF_HI)} ($28 to $32/hr). Remote, hybrid, and on-site roles are all tracked.</p></div>`;
+  const rows = list.map(({ a, i }) => {
+    const an = annual(a), top = an.hi || an.lo, flag = !top ? '' : top < FLOOR ? '<span class="cp-chip bad">below minimum</span>' : top >= PREF_LO ? '<span class="cp-chip ok">meets preferred</span>' : '<span class="cp-chip">above minimum</span>';
+    const open = openApp === i, jd = jdAnalyze(c, a.jd);
+    return `<div class="pl-card cp-app"><div class="pl-row"><button class="cp-appbtn" data-act="c-openapp" data-i="${i}"><b>${esc(a.co || 'New application')}</b><span>${esc(a.title || '')}</span></button><span class="cp-chip">${a.status}</span>${flag}${jd && jd.pct != null ? `<span class="cp-chip">${jd.pct}% match</span>` : ''}<button class="pl-x" data-act="c-delapp" data-i="${i}">×</button></div>
+    ${open ? appEditor(c, a, i, jd, an) : `<small>${a.date ? 'Applied ' + fmt(a.date) : 'Not applied yet'}${a.work ? ' · ' + a.work : ''}${fuDate(a) && a.status === 'Applied' && !a.fuDone ? ' · follow up ' + fmt(fuDate(a)) : ''}${a.ivDate ? ' · interview ' + fmt(a.ivDate) : ''}</small>`}</div>`;
+  }).join('') || '<div class="pl-card"><p class="pl-empty">No applications yet. Add the first one. Only count applications you actually submitted.</p></div>';
+  const iv = `<div class="pl-card"><h3>Interview prep: 12 core questions</h3><p class="pl-empty">Write your answers in your own words. Use real examples.</p>${D.interview.map(([q, h], i) => `<details><summary>${esc(q)}${c.ivq[i] ? ' ✓' : ''}</summary><small>${esc(h)}</small>${TA('career.ivq.' + i, 'Your answer', 4)}</details>`).join('')}</div>`;
+  return head + rows + iv;
+}
+function appEditor(c, a, i, jd, an) {
+  const b = 'career.apps.' + i + '.', pr = ['research', 'stories', 'questions', 'setup', 'thanks'], prn = { research: 'Researched the company', stories: 'Prepared 3 STAR stories', questions: 'Prepared questions to ask them', setup: 'Tested camera, mic, and internet', thanks: 'Sent thank-you note' };
+  return `<div class="cp-form">
+    <div class="pl-two"><label>Company${P_(b + 'co', 'Company')}</label><label>Job title${P_(b + 'title', 'Title')}</label></div>
+    <div class="pl-two three"><label>Status${SEL(b + 'status', STATUS, 1)}</label><label>Date applied<input type="date" data-p="${b}date" data-r="1" value="${a.date || ''}"></label><label>Follow-up date<input type="date" data-p="${b}fu" data-r="1" value="${a.fu || fuDate(a) || ''}"></label></div>
+    <div class="pl-two"><label>Where I found it / link${P_(b + 'src', 'Indeed, LinkedIn, company site, URL')}</label><label>Work type${SEL(b + 'work', [['', 'Choose'], 'Remote', 'Hybrid', 'On-site'], 1)}</label></div>
+    <div class="pl-two three"><label>Pay low${P_(b + 'payLo', '', '', 'number')}</label><label>Pay high${P_(b + 'payHi', '', '', 'number')}</label><label>Pay is${SEL(b + 'payType', [['hr', 'per hour'], ['yr', 'per year']], 1)}</label></div>
+    ${(an.lo || an.hi) ? `<p class="pl-empty">About ${money(an.lo)}${an.hi ? ' to ' + money(an.hi) : ''} a year. Minimum ${money(FLOOR)}.</p>` : ''}
+    <div class="pl-two three"><label>Commute (minutes)${P_(b + 'commute', 'Stoughton', '', 'number')}</label><label>Schedule${P_(b + 'sched', 'M to F 8 to 5')}</label><label>Guaranteed base pay${SEL(b + 'base', [['', '?'], 'Yes', 'No'])}</label></div>
+    <div class="pl-two three"><label>On-call${SEL(b + 'oncall', [['', '?'], 'No', 'Yes'])}</label><label>Weekends${SEL(b + 'wkend', [['', '?'], 'No', 'Yes'])}</label><label>Advancement 1 to 5${P_(b + 'adv', '', '', 'number', 'min="1" max="5"')}</label></div>
+    <div class="pl-two"><label>Required experience${P_(b + 'exp', 'e.g. 1 year help desk')}</label><label>Beginner eligible${SEL(b + 'beg', [['', '?'], 'Yes', 'Maybe', 'No'])}</label></div>
+    <div class="pl-two"><label>Interview date<input type="date" data-p="${b}ivDate" data-r="1" value="${a.ivDate || ''}"></label><label>Interview type${P_(b + 'ivType', 'Phone, video, on-site')}</label></div>
+    ${a.ivDate ? `<h4>Interview preparation</h4>${pr.map(k => `<label class="pl-row"><input type="checkbox" data-p="${b}prep.${k}" data-r="1" ${a.prep && a.prep[k] ? 'checked' : ''}><span>${prn[k]}</span></label>`).join('')}` : ''}
+    <h4>Paste the job description</h4>${TA(b + 'jd', 'Paste the full job description here', 7)}
+    ${jd ? jdHtml(jd) : '<p class="pl-empty">Paste a description to compare it with your skills.</p>'}
+    <label>Notes${TA(b + 'notes', 'Recruiter name, next step, anything to remember', 3)}</label></div>`;
+}
+function jdHtml(j) {
+  const chips = (a, cls) => a.map(s => `<span class="cp-chip ${cls}">${esc(s.n)}</span>`).join('') || '<small>None</small>';
+  return `<div class="cp-jd"><div class="pl-row"><b>Qualification match: ${j.pct == null ? 'no listed skills found' : j.pct + '%'}</b></div>
+    <small>Skills you have</small><div class="cp-chips">${chips(j.have, 'ok')}</div><small>Skills to build or review</small><div class="cp-chips">${chips(j.gap, 'bad')}</div>
+    <div class="cp-chips">${j.remote ? '<span class="cp-chip ok">Remote mentioned</span>' : ''}${j.hybrid ? '<span class="cp-chip">Hybrid mentioned</span>' : ''}${j.onsite ? '<span class="cp-chip">On-site mentioned</span>' : ''}${j.oncall ? '<span class="cp-chip bad">On-call or after hours</span>' : ''}${j.weekend ? '<span class="cp-chip bad">Weekends or holidays</span>' : ''}${j.shift ? '<span class="cp-chip">Shifts</span>' : ''}${j.yrs != null ? `<span class="cp-chip ${j.yrs >= 3 ? 'bad' : ''}">${j.yrs}+ years mentioned</span>` : ''}</div>
+    ${j.pay.length ? `<small>Pay text found: ${esc(j.pay.join(', '))}</small>` : ''}<small>This is a keyword comparison, not a guarantee. Read the posting yourself.</small></div>`;
+}
+function vLabs(c) {
+  return `<div class="pl-card"><h3>Technical lab center</h3><p class="pl-empty">Built for your 2022 MacBook Air (M2, 8GB RAM): one virtual machine at a time, about 4GB of RAM for it, and free software only. Each lab produces something you can show on GitHub and your resume.</p></div>` +
+    D.labs.map(l => { const s = c.labs[l.id] || {}, b = 'career.labs.' + l.id + '.';
+      return `<div class="pl-card"><div class="pl-row"><h3 style="margin:0">${esc(l.t)}</h3><span class="cp-chip ${s.done ? 'ok' : ''}">${s.done ? 'Complete' : 'Due ' + fmt(c.tasks.find(t => t.lab === l.id).due)}</span></div>
+      <p>${esc(l.goal)}</p><h4>Software</h4><ul>${l.soft.map(x => `<li>${esc(x)}</li>`).join('')}</ul><h4>What you will produce</h4><ul>${l.out.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <h4>Steps</h4>${l.steps && l.steps.length ? l.steps.map((st, i) => `<label class="pl-row"><input type="checkbox" data-p="${b}steps.${i}" data-r="1" ${s.steps && s.steps[i] ? 'checked' : ''}><span>${esc(st)}</span></label>`).join('') : '<p class="pl-empty">The step-by-step guide for this lab is added in the next update.</p>'}
+      <h4>Document your results</h4>${TA(b + 'notes', 'What you did, what broke, how you fixed it', 4)}<div class="pl-two"><label>GitHub link${P_(b + 'gh', 'https://github.com/...')}</label><label>Evidence (screenshot file names)${P_(b + 'ev', '')}</label></div>
+      <label class="pl-row"><input type="checkbox" data-p="${b}done" data-r="1" ${s.done ? 'checked' : ''}><span>Mark this lab complete</span></label></div>`; }).join('');
+}
+function vQual(c) {
+  const lab = { have: 'In hand', prog: 'In progress', plan: 'Planned', need: 'Still needed' };
+  const need = [...D.levels[0].s.filter((_, i) => !c.chk['L1s' + i]), ...D.levels[1].s.slice(0, 4).filter((_, i) => !c.chk['L2s' + i])].slice(0, 12);
+  return `<div class="pl-grid"><div class="pl-card" style="grid-column:span 2"><h3>Qualification inventory</h3>${c.qual.map((q, i) => `<div class="pl-row"><input data-p="career.qual.${i}.n" value="${esc(q.n)}"><select data-p="career.qual.${i}.s" data-r="1">${Object.entries(lab).map(([k, v]) => `<option value="${k}" ${q.s === k ? 'selected' : ''}>${v}</option>`).join('')}</select><button class="pl-x" data-act="c-delqual" data-i="${i}">×</button></div>`).join('')}${B('c-addqual', 'Add qualification')}</div>
+    <div class="pl-card"><h3>Still to develop</h3>${need.map(n => `<div class="pl-row"><span>${esc(n)}</span></div>`).join('') || '<p class="pl-empty">Level 1 and 2 skills are checked off.</p>'}<p class="pl-link"><a href="#" data-act="c-sub" data-v="road">Open roadmap</a></p></div></div>
+    <div class="pl-card"><h3>Skills I can honestly claim</h3><p class="pl-empty">These feed the job description matcher. Only check what you can do and talk about in an interview.</p><div class="cp-skills">${D.skills.map(s => `<label class="pl-row"><input type="checkbox" data-p="career.have.${s.k}" data-r="1" ${c.have[s.k] ? 'checked' : ''}><span>${esc(s.n)}</span></label>`).join('')}</div></div>`;
+}
+
+// ---------- public API ----------
+const API = {
+  view() {
+    const c = ens(); logToday(c);
+    const body = { today: vToday, road: vRoad, sec: vSec, apps: vApps, labs: vLabs, qual: vQual }[c.sub] || vToday;
+    return dashboard(c) + `<div class="cp-subs">${SUBS.map(([k, n]) => `<button class="${c.sub === k ? 'on' : ''}" data-act="c-sub" data-v="${k}">${n}</button>`).join('')}</div>` + body(c);
+  },
+  act(a, b) {
+    const c = ens(), v = b.dataset.v, i = +b.dataset.i;
+    if (a === 'c-sub') { c.sub = v; PL.goCareer(); }
+    else if (a === 'c-lv') c.lv = +v;
+    else if (a === 'c-obj') { const o = c.sec.objs[b.dataset.id] || (c.sec.objs[b.dataset.id] = {}); o.done = b.checked; o.on = b.checked ? todayS() : ''; }
+    else if (a === 'c-conf') { const o = c.sec.objs[b.dataset.id] || (c.sec.objs[b.dataset.id] = {}); o.conf = +b.value || 0; }
+    else if (a === 'c-secopen') secOpen = secOpen === +v ? 0 : +v;
+    else if (a === 'c-passed') { c.sec.passed = b.checked; if (c.sec.passed) { const q = c.qual.find(x => /security\+/i.test(x.n)); if (q) q.s = 'have'; } }
+    else if (a === 'c-quiz') { startQuiz(c, v); FC = null; }
+    else if (a === 'c-qpick') { if (QZ && QZ.pick == null) { QZ.pick = i; const q = D.questions.find(x => x.id === QZ.ids[QZ.i]), ok = i === q.c; if (ok) QZ.ok++; c.sec.quiz[q.id] = { ok: ok ? 1 : 0, t: Date.now() }; const d = c.sec.qd[todayS()] || (c.sec.qd[todayS()] = { n: 0, ok: 0 }); d.n++; if (ok) d.ok++; } }
+    else if (a === 'c-qnext') { QZ.i++; QZ.pick = null; QZ.order = shuf([0, 1, 2, 3]); }
+    else if (a === 'c-qend') QZ = null;
+    else if (a === 'c-flash') { const known = c.sec.fc; FC = { ids: [...shuf(D.flashcards.filter(f => !known[f.id])), ...shuf(D.flashcards.filter(f => known[f.id]))].slice(0, 15).map(f => f.id), i: 0, flip: false }; QZ = null; }
+    else if (a === 'c-fflip') FC.flip = !FC.flip;
+    else if (a === 'c-fgot') { c.sec.fc[FC.ids[FC.i]] = 1; FC.i++; FC.flip = false; }
+    else if (a === 'c-fagain') { c.sec.fc[FC.ids[FC.i]] = 0; FC.i++; FC.flip = false; }
+    else if (a === 'c-fend') FC = null;
+    else if (a === 'c-addscore') c.sec.scores.push({ d: todayS(), src: '', score: '', scale: '900' });
+    else if (a === 'c-delscore') c.sec.scores.splice(i, 1);
+    else if (a === 'c-snooze') { c.tasks[i].due = addDays(todayS(), +b.dataset.n); }
+    else if (a === 'c-fudone') { c.apps[i].fuDone = b.checked; }
+    else if (a === 'c-addapp') { c.apps.unshift({ id: 'a' + Date.now(), status: 'Applied', date: todayS(), co: '', title: '', payType: 'hr' }); openApp = 0; fAll = 'All'; }
+    else if (a === 'c-delapp') { c.apps.splice(i, 1); openApp = -1; }
+    else if (a === 'c-openapp') openApp = openApp === i ? -1 : i;
+    else if (a === 'c-fapp') fAll = v;
+    else if (a === 'c-addqual') c.qual.push({ n: '', s: 'need' });
+    else if (a === 'c-delqual') c.qual.splice(i, 1);
+    PL.save();
+  },
+  todayCard() {
+    const c = ens(), t = todayS(), it = dailyItems(c, t), { over } = dueTasks(c, t);
+    return `<div class="pl-card"><h3>Career path today</h3>${over.length ? `<p class="cp-late">${over.length} overdue</p>` : ''}${it.map(x => `<label class="pl-row"><input type="checkbox" ${x.done ? 'checked' : ''} ${x.auto ? 'disabled' : (x.fu !== undefined ? `data-act="c-fudone" data-i="${x.fu}"` : `data-p="career.daily.${t}.${x.k}" data-r="1"`)}><span class="${x.done ? 'done' : ''}">${esc(x.label)}</span></label>`).join('')}<p class="pl-link"><a href="#" data-act="go" data-v="career">Open Career Path</a></p></div>`;
+  },
+  dues() {
+    const c = ens(), out = [];
+    c.tasks.forEach((t, i) => { if (!t.x && t.due) out.push({ t: '🎯 ' + t.t, due: t.due, p: 'career.tasks.' + i + '.x' }); });
+    c.apps.forEach((a, i) => { if (a.ivDate && !a.ivDone) out.push({ t: '🎯 Interview: ' + (a.co || 'application'), due: a.ivDate, p: 'career.apps.' + i + '.ivDone' }); const f = fuDate(a); if (a.status === 'Applied' && f && !a.fuDone) out.push({ t: '🎯 Follow up: ' + (a.co || 'application'), due: f, p: 'career.apps.' + i + '.fuDone' }); });
+    return out;
+  },
+  has(d) { return this.dues().some(x => x.due === d); },
+  dayCard(d) {
+    const x = this.dues().filter(y => y.due === d); if (!x.length) return '';
+    return `<div class="pl-card"><h3>Career deadlines</h3>${x.map(y => `<label class="pl-row"><input type="checkbox" data-p="${y.p}" data-r="1"><span>${esc(y.t)}</span></label>`).join('')}</div>`;
+  },
+  goalCard() {
+    const c = ens(), lv = curLevel(c), t = todayS(), left = dayDiff(t, secDate(c));
+    return `<div class="pl-card"><h3>Career Path</h3><b class="pl-big">Level ${lv.n}</b><small>${esc(lv.t)} · ${lvPct(c, lv)}% complete</small>${bar(lvPct(c, lv))}<div class="pl-row"><span>Security+ exam</span><b>${c.sec.passed ? 'Passed' : left + ' days'}</b></div><div class="pl-row"><span>Applications</span><b>${c.apps.filter(applied).length}</b></div><div class="pl-row"><span>Days to target date</span><b>${dayDiff(t, c.target)}</b></div><p class="pl-link"><a href="#" data-act="go" data-v="career">Open Career Path</a></p></div>`;
+  },
+  snap(tasks) {
+    const c = ens(), t = todayS(), add = (d, s) => { (tasks[d] = tasks[d] || []).push({ t: '🎯 ' + s, x: false }); };
+    dailyItems(c, t).filter(x => !x.done).forEach(x => add(t, x.label.replace(/\s*\(.*$/, '')));
+    c.tasks.forEach(x => { if (!x.x && x.due) { const d = x.due < t ? t : x.due; if (d <= addDays(t, 14)) add(d, x.t); } });
+  },
+  done(title, d) {
+    const c = ens(), s = title.replace(/^🎯\s*/, '').trim(), x = c.tasks.find(y => !y.x && !y.auto && !y.lab && y.t === s);
+    if (x) { x.x = true; return true; }
+    const dd = c.daily[todayS()] || (c.daily[todayS()] = {}), m = { tech: /^Technical practice/, doc: /^Write down/, review: /^Sunday/ };
+    for (const k in m) if (m[k].test(s)) { dd[k] = true; return true; }
+    return false;
+  }
+};
+window.CAREER = API;
+})();
