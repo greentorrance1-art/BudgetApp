@@ -1,13 +1,13 @@
 // planner.js — planner pages layered on top of the budget app (app.js is unchanged).
 // Data: localStorage 'plannerData' + Firestore households/my-household/data/planner (when signed in).
 (() => {
-console.log('[planner] build 16: Front page quotes/banner + Theme customizer + Apple Calendar export + Telegram bot');
+console.log('[planner] build 17: Front page quotes/banner + Theme customizer + Apple Calendar export + Telegram bot');
 const KEY = 'plannerData', $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ds = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const pd = s => new Date(s + 'T00:00:00');
 const todayS = () => ds(new Date());
-const PAGES = [['today', 'Today'], ['planner', 'Planner'], ['calendar', 'Calendar'], ['notebook', 'Notebook'], ['fitness', 'Fitness'], ['budget', 'Budget']];
+const PAGES = [['today', 'Today'], ['planner', 'Planner'], ['calendar', 'Calendar'], ['notebook', 'Notebook'], ['fitness', 'Fitness'], ['budget', 'Budget'], ['career', 'Career Path']];
 const SUBS = [['day', 'Day & List'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['goals', 'Goals'], ['habits', 'Habit Tracker'], ['reading', 'Reading'], ['bucket', 'Life Bucket List']];
 let sub = localStorage.getItem('plannerSub') || 'day';
 const LIFT = [['pushups', 'Push-ups'], ['pullups', 'Pull-ups'], ['squats', 'Squats'], ['situps', 'Sit-ups / L-Sits']];
@@ -111,7 +111,7 @@ const hPct = h => { let n = 0, d = new Date(); for (let i = 0; i < 30; i++) { if
 const aget = (id, k) => { let o = plan(id); const ks = k.split('.'); ks.forEach((x, j) => { o = o[x] ?? (o[x] = j === ks.length - 1 ? [] : {}); }); return o; };
 const ycats = id => { const q = plan(id); return q.cats || (q.cats = [{ id: 'fin', n: 'Financial' }, { id: 'health', n: 'Health and Discipline' }, { id: 'career', n: 'Career and Business' }, { id: 'family', n: 'Family and Personal Development' }]); };
 const budget = (y, m) => { try { const d = JSON.parse(localStorage.getItem('homeBudgetData')), md = d.years?.[y]?.[m], s = l => (l || []).reduce((n, i) => n + (+i.hisAmount || 0) + (+i.herAmount || 0), 0); return { inc: s(md?.income), exp: s(md?.expenses), sav: (d.savingsGoals || []).reduce((n, g) => n + (+g.amount || 0), 0) }; } catch (e) { return { inc: 0, exp: 0, sav: 0 }; } };
-const dues = () => { const out = [], walk = (o, pid, pth) => { if (Array.isArray(o)) o.forEach((x, i) => walk(x, pid, pth + '.' + i)); else if (o && typeof o === 'object') { if (o.t && o.due && !o.x) out.push({ t: o.t, due: o.due, p: `plans.${pid}.${pth}.x` }); Object.entries(o).forEach(([k, v]) => { if (v && typeof v === 'object') walk(v, pid, pth ? pth + '.' + k : k); }); } }; Object.entries(P.plans).forEach(([id, q]) => walk(q, id, '')); return out.sort((a, b) => a.due.localeCompare(b.due)); };
+const dues = () => { const out = [], walk = (o, pid, pth) => { if (Array.isArray(o)) o.forEach((x, i) => walk(x, pid, pth + '.' + i)); else if (o && typeof o === 'object') { if (o.t && o.due && !o.x) out.push({ t: o.t, due: o.due, p: `plans.${pid}.${pth}.x` }); Object.entries(o).forEach(([k, v]) => { if (v && typeof v === 'object') walk(v, pid, pth ? pth + '.' + k : k); }); } }; Object.entries(P.plans).forEach(([id, q]) => walk(q, id, '')); if (window.CAREER) out.push(...CAREER.dues()); return out.sort((a, b) => a.due.localeCompare(b.due)); };
 const plist = (id, k, ph, kind) => { const sk = k.replace(/\./g, '_'); return aget(id, k).map((t, i) => `<div class="pl-row">${chk(`plans.${id}.${k}.${i}.x`)}<input data-p="plans.${id}.${k}.${i}.t" value="${esc(t.t)}">${kind === 'date' ? `<input type="date" class="pl-date" data-p="plans.${id}.${k}.${i}.due" value="${t.due || ''}">` : ''}${kind === 'q' ? `<select class="pl-qs" data-p="plans.${id}.${k}.${i}.q">${['Q1', 'Q2', 'Q3', 'Q4'].map(x => `<option ${t.q === x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}<button class="pl-x" data-act="pdel" data-id="${id}" data-k="${k}" data-i="${i}">×</button></div>`).join('') + `<div class="pl-add"><input id="pa-${sk}" placeholder="${ph}">${kind === 'date' ? `<input id="pd-${sk}" type="date" class="pl-date">` : ''}${kind === 'q' ? `<select id="pd-${sk}" class="pl-qs"><option>Q1</option><option>Q2</option><option>Q3</option><option>Q4</option></select>` : ''}<button class="pl-btn" data-act="padd" data-id="${id}" data-k="${k}">Add</button></div>`; };
 const goalCard = (id, g, i) => { const items = [...(g.ms || []), ...(g.tasks || [])], auto = items.length ? Math.round(items.filter(x => x.x).length / items.length * 100) : null, pct = auto ?? (+g.pct || 0), b = `plans.${id}.goals.${i}`;
   return `<div class="pl-card"><div class="pl-row">${txt(b + '.t', 'Goal title', 'pl-title')}<button class="pl-x" data-act="pdel" data-id="${id}" data-k="goals" data-i="${i}">×</button></div>${area(b + '.desc', 'Description', 2)}<div class="pl-two"><label>Deadline<input type="date" data-p="${b}.due" value="${g.due || ''}"></label><label>Priority<select data-p="${b}.pri">${['High', 'Medium', 'Low'].map(x => `<option ${g.pri === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div><label class="pl-lbl">Measurable target${txt(b + '.target', 'e.g. $10,000 saved')}</label>${auto === null ? `<label class="pl-lbl">Progress %<input type="number" min="0" max="100" data-p="${b}.pct" data-r="1" value="${+g.pct || 0}"></label>` : ''}<div class="pl-pct"><i><u style="width:${pct}%"></u></i><small>${pct}%${auto !== null ? ' from milestones and tasks' : ''}</small></div><h4>Milestones by quarter</h4>${plist(id, `goals.${i}.ms`, 'Add milestone', 'q')}<h4>Linked tasks</h4>${plist(id, `goals.${i}.tasks`, 'Add task', 'date')}<h4>Notes</h4>${area(b + '.notes', 'Notes', 2)}</div>`; };
@@ -186,6 +186,7 @@ function snapshot() {
   const t0 = todayS(), tasks = {}, fitS = {}, pages = {};
   for (let i = -7; i <= 14; i++) { const d = addDays(t0, i); if (P.tasks[d]?.length) tasks[d] = P.tasks[d].map(x => ({ t: x.t, x: !!x.x })); }
   for (let i = -7; i <= 0; i++) { const d = addDays(t0, i); fitS[d] = !!(Object.values(P.fit[d]?.chk || {}).some(Boolean) || P.fit[d]?.done); if (P.rlog[d]) pages[d] = +P.rlog[d]; }
+  if (window.CAREER) CAREER.snap(tasks);
   return { tasks, dues: dues().map(x => ({ t: x.t, due: x.due })), habits: P.habitDefs.map(h => ({ n: h.n, freq: h.freq, done: hDone(h, t0) })), fit: fitS, pages, reading: P.books.filter(b => b.status === 'reading').map(b => ({ t: b.title, read: +b.read || 0, pages: +b.pages || 0 })) };
 }
 function pushSnap(now) {
@@ -195,7 +196,7 @@ function pushSnap(now) {
 function applyOp(o) {
   const t0 = todayS();
   if (o.op === 'addtask') { const a = P.tasks[o.d] = P.tasks[o.d] || []; if (!a.some(x => x.t === o.t)) a.push({ t: o.t, x: false }); }
-  else if (o.op === 'done' || o.op === 'deltask') { const a = P.tasks[o.d] || [], i = a.findIndex(x => x.t === o.t); if (i >= 0) { if (o.op === 'done') a[i].x = true; else a.splice(i, 1); } }
+  else if (o.op === 'done' || o.op === 'deltask') { const a = P.tasks[o.d] || [], i = a.findIndex(x => x.t === o.t); if (i >= 0) { if (o.op === 'done') a[i].x = true; else a.splice(i, 1); } else if (o.op === 'done' && window.CAREER) CAREER.done(o.t, o.d); }
   else if (o.op === 'pages') { P.rlog[t0] = (+P.rlog[t0] || 0) + o.n; const b = P.books.find(x => x.status === 'reading'); if (b) { b.read = (+b.read || 0) + o.n; if (b.pages && b.read >= b.pages) { b.status = 'done'; b.end = t0; } } }
   else if (o.op === 'workout') { (P.fit[t0] = P.fit[t0] || {}).done = true; }
   else if (o.op === 'habit') { const h = P.habitDefs.find(x => x.n === o.n); if (h && !h.link) (P.hlog[t0] = P.hlog[t0] || {})[h.id] = true; }
@@ -282,6 +283,7 @@ const V = {
       <div class="pl-card"><h3>Today's tasks</h3>${taskList()}</div>
       <div class="pl-card"><h3>Workout</h3>${[...LIFT, ...P.custom.map(c => [c.k, c.n])].map(([k, n]) => `<label class="pl-row">${chk(`fit.@.chk.${k}`)}<span class="${fit().chk?.[k] ? 'done' : ''}">${esc(n)}</span></label>`).join('')}<p class="pl-link"><a href="#" data-act="go" data-v="fitness">Open fitness log</a></p></div>
       <div class="pl-card"><h3>Habits</h3>${Object.entries(P.habits).map(([g, a]) => `<h4>${g}</h4>${a.map(n => `<label class="pl-row">${chk(`hab.@.${g}:${n}`)}<span>${esc(n)}</span></label>`).join('')}`).join('')}</div>
+      ${window.CAREER ? CAREER.todayCard() : ''}
       <div class="pl-card"><h3>Mood</h3><div class="pl-mood">${moods.map((m, i) => `<button class="${P.mood[sel] === i ? 'on' : ''}" data-act="mood" data-v="${i}">${m}</button>`).join('')}</div>
         <h3 class="pl-sp">Reminders</h3>${P.rem.map((r, i) => `<div class="pl-row"><span>${esc(r)}</span><button class="pl-x" data-act="delrem" data-i="${i}">×</button></div>`).join('') || '<p class="pl-empty">Your daily reminders</p>'}
         <div class="pl-add"><input id="nr" placeholder="Add a reminder"><button class="pl-btn" data-act="addrem">Add</button></div></div>
@@ -291,15 +293,16 @@ const V = {
     const y = cal.getFullYear(), m = cal.getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate();
     let cells = '<i></i>'.repeat(first);
     for (let d = 1; d <= n; d++) { const s = ds(new Date(y, m, d)), t = P.tasks[s] || [], f = P.fit[s];
-      cells += `<button class="pl-cell ${s === sel ? 'on' : ''} ${s === todayS() ? 'now' : ''}" data-act="selgo" data-d="${s}"><b>${d}</b><span>${t.length ? `<em class="${t.every(x => x.x) ? 'ok' : ''}"></em>` : ''}${f?.done ? '<em class="ok"></em>' : ''}</span></button>`; }
+      cells += `<button class="pl-cell ${s === sel ? 'on' : ''} ${s === todayS() ? 'now' : ''}" data-act="selgo" data-d="${s}"><b>${d}</b><span>${t.length ? `<em class="${t.every(x => x.x) ? 'ok' : ''}"></em>` : ''}${f?.done ? '<em class="ok"></em>' : ''}${window.CAREER && CAREER.has(s) ? '<em class="car"></em>' : ''}</span></button>`; }
     return `<div class="pl-bar"><button class="pl-btn" data-act="cal" data-v="-1">‹</button><h2>${cal.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h2><button class="pl-btn" data-act="cal" data-v="1">›</button></div>
       <div class="pl-cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<small>${d}</small>`).join('')}${cells}</div><div class="pl-grid" style="margin-top:16px">${appleCard()}${botCard()}</div>`;
   },
   day() {
     return `${weekStrip()}<h2 class="pl-h">${label(sel)}</h2><div class="pl-grid">
       ${[['m', 'Morning'], ['a', 'Afternoon'], ['e', 'Evening']].map(([k, n]) => `<div class="pl-card"><h3>${n}</h3>${area('blocks.@.' + k, 'Plan this part of the day', 8)}</div>`).join('')}</div>
-      <div class="pl-card"><h3>List</h3>${taskList()}</div>`;
+      ${window.CAREER ? CAREER.dayCard(sel) : ''}<div class="pl-card"><h3>List</h3>${taskList()}</div>`;
   },
+  career() { return window.CAREER ? CAREER.view() : '<p class="pl-empty">Loading…</p>'; },
   notebook() {
     const n = P.notes[note];
     return `<div class="pl-notes"><aside><button class="pl-btn on" data-act="newnote">New page +</button>${P.notes.map((x, i) => `<button class="pl-note ${i === note ? 'on' : ''}" data-act="opennote" data-i="${i}">${esc(x.title || 'Untitled')}</button>`).join('')}</aside>
@@ -310,7 +313,7 @@ const V = {
     return `<div class="pl-bar"><h2>Goals</h2><button class="pl-btn on" data-act="addgoal">Add goal</button></div><div class="pl-grid">
       ${P.goals.map((g, i) => { const p = g.tgt > 0 ? Math.min(100, Math.round(g.cur / g.tgt * 100)) : 0;
         return `<div class="pl-card">${txt(`goals.${i}.n`, 'Goal name', 'pl-title')}<div class="pl-two"><label>Current<input type="number" data-p="goals.${i}.cur" data-r="1" value="${+g.cur || 0}"></label><label>Target<input type="number" data-p="goals.${i}.tgt" data-r="1" value="${+g.tgt || 0}"></label></div><div class="pl-pct"><i><u style="width:${p}%"></u></i><small>${p}%</small></div><button class="pl-x" data-act="delgoal" data-i="${i}">Remove</button></div>`; }).join('') || '<p class="pl-empty">No goals yet. Add one to track progress.</p>'}
-      <div class="pl-card"><h3>Savings goals (Budget)</h3><b class="pl-big">$${sav.toFixed(2)}</b><p class="pl-link"><a href="#" data-act="go" data-v="budget">Manage in Budget</a></p></div></div>`;
+      <div class="pl-card"><h3>Savings goals (Budget)</h3><b class="pl-big">$${sav.toFixed(2)}</b><p class="pl-link"><a href="#" data-act="go" data-v="budget">Manage in Budget</a></p></div>${window.CAREER ? CAREER.goalCard() : ''}</div>`;
   },
   monthly() {
     const d = pd(sel), y = d.getFullYear(), m = d.getMonth(), id = 'm-' + sel.slice(0, 7), n = new Date(y, m + 1, 0).getDate();
@@ -431,8 +434,9 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-act]'); if (!b) return;
+  const b = e.target.closest('[data-act]'); if (!b || b.tagName === 'SELECT') return;
   const a = b.dataset.act, i = +b.dataset.i; e.preventDefault();
+  if (a.startsWith('c-')) { if (window.CAREER) CAREER.act(a, b); render(); return; }
   if (a === 'go') { page = b.dataset.v; if (SUBS.some(s => s[0] === page)) { sub = page; page = 'planner'; } localStorage.setItem('plannerPage', page); localStorage.setItem('plannerSub', sub); }
   else if (a === 'sel') sel = b.dataset.d;
   else if (a === 'selgo') { sel = b.dataset.d; page = 'planner'; sub = 'day'; }
@@ -496,9 +500,11 @@ function onEdit(e) {
 }
 document.addEventListener('input', e => { if (e.target.type !== 'checkbox') onEdit(e); });
 document.addEventListener('change', onEdit);
+document.addEventListener('change', e => { const b = e.target; if (b.tagName === 'SELECT' && b.dataset.act && b.dataset.act.startsWith('c-') && window.CAREER) { CAREER.act(b.dataset.act, b); render(); } });
 document.addEventListener('change', e => { if (e.target.id === 'bnr') bannerFile(e.target.files[0]); });
 document.addEventListener('input', e => { if (e.target.id === 'bs') bq = e.target.value; });
 
+window.PL = { P: () => P, save, esc, todayS, pd, addDays, getp, goCareer: () => { page = 'career'; localStorage.setItem('plannerPage', 'career'); } };
 document.addEventListener('DOMContentLoaded', () => {
   render();
   setTimeout(inboxPoll, 4000); setInterval(inboxPoll, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) inboxPoll(); });
