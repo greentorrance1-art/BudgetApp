@@ -87,12 +87,7 @@ const qToday = (c, d) => (c.sec.qd[d] && c.sec.qd[d].n) || 0;
 // ---------- daily items ----------
 function dailyItems(c, d) {
   const items = [], dl = c.daily[d] || {}, as = secAssign(c, d);
-  const sd = c.sec.passed ? null : as;
-  if (sd) {
-    if (sd.ids.length) items.push({ k: 'secstudy', label: 'Security+ study: ' + sd.ids.join(', '), auto: true, done: sd.ids.every(id => c.sec.objs[id] && c.sec.objs[id].done), sub: 'sec' });
-    else items.push({ k: 'secpx', label: 'Security+: practice exam or weak-area review', done: !!dl.secpx, sub: 'sec' });
-    items.push({ k: 'secq', label: 'Security+: answer 10 practice questions (' + Math.min(10, qToday(c, d)) + '/10)', auto: true, done: qToday(c, d) >= 10, sub: 'sec' });
-  }
+  if (!c.sec.passed) items.push({ k: 'secpx', label: 'Security+ study session, 60 min', done: !!dl.secpx, sub: 'sec' });
   const lab = c.tasks.find(t => t.lab && !t.x);
   items.push({ k: 'tech', label: 'Technical practice, 60 min' + (lab ? ': ' + lab.t : ''), done: !!dl.tech, sub: lab ? 'labs' : null });
   const n = c.apps.filter(a => a.date === d && applied(a)).length;
@@ -126,7 +121,7 @@ function xp(c) {
   const objs = Object.values(c.sec.objs).filter(o => o.done).length, q = Object.values(c.sec.quiz).filter(x => x.ok).length;
   const apps = c.apps.filter(applied).length, iv = c.apps.filter(a => a.ivDate || ['Interview', 'Offer'].includes(a.status)).length;
   const days = Object.keys(c.hist).filter(d => dayDone(c, d)).length, done = c.tasks.filter(t => t.x && !t.auto).length;
-  return objs * 5 + q + apps * 15 + iv * 25 + days * 20 + done * 10;
+  return apps * 15 + iv * 25 + days * 20 + done * 10;
 }
 function secStats(c) {
   const dom = D.domains.map(dm => {
@@ -204,16 +199,15 @@ function dashboard(c) {
     ${tile('Qualifications', qh + '/' + q.length, 'in hand')}
     ${tile('Next milestone', next ? esc(next.t.length > 46 ? next.t.slice(0, 44) + '…' : next.t) : 'None', next ? 'Due ' + fmt(next.due) : '')}
     ${tile('Target employment date', tl >= 0 ? tl + ' days' : 'Past', fmt(c.target, { month: 'short', day: 'numeric', year: 'numeric' }), `<input type="date" class="cp-mini" data-p="career.target" data-r="1" value="${c.target}">`)}
-    ${tile('Security+ readiness', readiness(c).label, st.studied + '/' + OBJ.length + ' objectives')}
+    ${tile('Security+ checklist', secDone(c) + '/' + SEC_LIST.length, 'steps done', bar(pct(secDone(c), SEC_LIST.length)))}
     </div></section>`;
 }
 
 // ---------- views ----------
 function vToday(c) {
-  const t = todayS(), it = dailyItems(c, t), { over, today, soon } = dueTasks(c, t), as = secAssign(c, t);
+  const t = todayS(), it = dailyItems(c, t), { over, today, soon } = dueTasks(c, t);
   const row = x => `<label class="pl-row"><input type="checkbox" ${x.done ? 'checked' : ''} ${x.auto ? 'disabled' : ''} ${x.fu !== undefined ? `data-act="c-fudone" data-i="${x.fu}"` : (x.auto ? '' : `data-p="career.daily.${t}.${x.k}" data-r="1"`)}><span class="${x.done ? 'done' : ''}">${esc(x.label)}</span>${x.sub ? `<button class="pl-x" data-act="c-sub" data-v="${x.sub}" title="Open">›</button>` : ''}</label>`;
   const trow = (x, od) => `<div class="pl-row"><input type="checkbox" data-p="career.tasks.${x.i}.x" data-r="1" ${x.auto || x.lab ? 'disabled' : ''}><span>${esc(x.t)} <small class="${od ? 'cp-late' : ''}">${od ? 'overdue ' + dayDiff(x.due, t) + ' d (was ' + fmt(x.due) + ')' : 'due ' + (x.due === t ? 'today' : fmt(x.due))} · ${x.area}</small></span>${od ? `<button class="pl-x" data-act="c-snooze" data-i="${x.i}" data-n="0" title="Move to today">today</button><button class="pl-x" data-act="c-snooze" data-i="${x.i}" data-n="1" title="Move to tomorrow">+1</button>` : ''}</div>`;
-  const objs = as.ids.map(id => OBJ.find(o => o.id === id)).map(o => `<div class="cp-obj"><label class="pl-row"><input type="checkbox" data-act="c-obj" data-id="${o.id}" ${c.sec.objs[o.id] && c.sec.objs[o.id].done ? 'checked' : ''}><span><b>${o.id}</b> ${esc(o.t)}</span></label><small>${esc(o.k)}</small></div>`).join('');
   const up = c.tasks.map((x, i) => ({ ...x, i })).filter(x => !x.x && x.due > addDays(t, 2) && x.due <= addDays(t, 14)).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 6);
   const days = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6)).map(d => { const h = c.hist[d]; return `<div class="cp-day ${dayDone(c, d) ? 'ok' : h ? 'part' : ''}"><small>${pd(d).toLocaleDateString('en-US', { weekday: 'short' })}</small><b>${h ? h[0] + '/' + h[1] : '-'}</b></div>`; }).join('');
   const st = secStats(c), apps = c.apps.filter(applied).length, daysDone = Object.keys(c.hist).filter(d => dayDone(c, d)).length;
@@ -221,17 +215,16 @@ function vToday(c) {
     <div class="pl-card" style="grid-column:span 2"><h3>Today: ${fmt(t, { weekday: 'long', month: 'long', day: 'numeric' })}</h3>
       ${over.length ? `<div class="cp-over"><h4>Overdue, do these first</h4>${over.map(x => trow(x, true)).join('')}</div>` : ''}
       <h4>Daily routine</h4>${it.map(row).join('')}
-      ${as.ids.length ? `<h4>Security+ objectives to study today</h4>${objs}<p class="pl-link"><a href="#" data-act="c-sub" data-v="sec">Open Security+ center</a></p>` : ''}
       <h4>Due today and next two days</h4>${[...today, ...soon].map(x => trow(x, false)).join('') || '<p class="pl-empty">Nothing else due. Use the extra time on Security+ practice.</p>'}</div>
     <div class="pl-card"><h3>Last 7 days</h3><div class="cp-days">${days}</div><p class="pl-empty">Streak: ${streak(c)} days. This week: ${weekPct(c)}%.</p>
       <h4>Coming up (14 days)</h4>${up.map(x => `<div class="pl-row"><span>${esc(x.t)}</span><small>${fmt(x.due)}</small></div>`).join('') || '<p class="pl-empty">Nothing else this fortnight.</p>'}
-      <h4>Accomplishments</h4><div class="cp-stats"><div><b>${st.studied}</b><small>objectives</small></div><div><b>${st.ans}</b><small>questions</small></div><div><b>${st.acc == null ? '-' : st.acc + '%'}</b><small>accuracy</small></div><div><b>${apps}</b><small>applications</small></div><div><b>${c.tasks.filter(x => x.lab && x.x).length}</b><small>labs</small></div><div><b>${daysDone}</b><small>full days</small></div></div></div></div>
+      <h4>Accomplishments</h4><div class="cp-stats"><div><b>${apps}</b><small>applications</small></div><div><b>${c.tasks.filter(x => x.lab && x.x).length}</b><small>labs</small></div><div><b>${daysDone}</b><small>full days</small></div></div></div></div>
     ${badges(c)}`;
 }
 function badges(c) {
   const st = secStats(c), apps = c.apps.filter(applied).length, iv = c.apps.some(a => a.ivDate || a.status === 'Interview');
   const list = [['First application', apps >= 1], ['10 applications', apps >= 10], ['25 applications', apps >= 25], ['First lab done', c.tasks.some(x => x.lab && x.x)], ['All 4 labs', c.tasks.filter(x => x.lab).every(x => x.x)], ['7-day streak', streak(c) >= 7],
-    ['Security+ half studied', st.studied >= 14], ['Security+ fully studied', st.studied === OBJ.length], ['Exam booked', c.sec.booked], ['Security+ passed', c.sec.passed], ['First interview', iv], ['Job offer', c.apps.some(a => a.status === 'Offer')]];
+    ['Exam booked', c.sec.booked], ['Security+ passed', c.sec.passed], ['First interview', iv], ['Job offer', c.apps.some(a => a.status === 'Offer')]];
   return `<div class="pl-card"><h3>Badges</h3><div class="cp-badges">${list.map(([n, ok]) => `<span class="cp-badge ${ok ? 'on' : ''}">${ok ? '★' : '☆'} ${n}</span>`).join('')}</div></div>`;
 }
 function vRoad(c) {
@@ -273,29 +266,22 @@ function vFlash(c) {
     <button class="cp-card" data-act="c-fflip">${FC.flip ? esc(f.b) : '<b>' + esc(f.f) + '</b><small>Tap to see the answer</small>'}</button>
     ${FC.flip ? `<div class="pl-add">${B('c-fgot', 'I knew it', '', 'on')}${B('c-fagain', 'Review again')}</div>` : ''}${B('c-fend', 'Close')}</div>`;
 }
+const SEC_LIST = ['Decide the exam date (about 2 to 3 weeks out) and write it in the box above', 'Buy the exam voucher (paid by you, outside this app)', 'Book the testing slot (test center or online) and mark "Exam booked"', 'Pick one study course and one practice exam source (see free resources below)', 'Finish the course', 'Take a full practice exam and log the score', 'Review the topics you missed', 'Take a second practice exam and log the score', 'Prepare for exam day: ID, test site or online setup, early night', 'Take the exam', 'Mark "I passed Security+" and add it to your resume'];
+const secDone = c => SEC_LIST.filter((_, i) => c.sec.list && c.sec.list[i]).length;
 function vSec(c) {
-  const s = c.sec, st = secStats(c), rd = readiness(c), t = todayS(), left = dayDiff(t, secDate(c)), weak = weakList(c);
-  const booking = `<div class="pl-card"><h3>Exam countdown and booking</h3><b class="pl-big">${s.passed ? 'Passed' : left + ' days'}</b><small>${s.booked && s.exam ? 'Exam date ' + fmt(s.exam, { weekday: 'long', month: 'long', day: 'numeric' }) : 'Not booked. Planning date: ' + fmt(s.plan, { weekday: 'long', month: 'long', day: 'numeric' })}</small>
-    <label class="pl-row"><input type="checkbox" data-p="career.sec.voucher" data-r="1" ${s.voucher ? 'checked' : ''}><span>Voucher purchased (paid by you, not part of this app)</span></label>
+  const s = c.sec, t = todayS(), left = dayDiff(t, secDate(c));
+  const booking = `<div class="pl-card"><h3>Exam date</h3><b class="pl-big">${s.passed ? 'Passed' : left + ' days'}</b><small>${s.booked && s.exam ? 'Exam date ' + fmt(s.exam, { weekday: 'long', month: 'long', day: 'numeric' }) : 'Not booked. Planning date: ' + fmt(s.plan, { weekday: 'long', month: 'long', day: 'numeric' })}</small>
+    <label class="pl-row"><input type="checkbox" data-p="career.sec.voucher" data-r="1" ${s.voucher ? 'checked' : ''}><span>Voucher purchased</span></label>
     <label class="pl-row"><input type="checkbox" data-p="career.sec.booked" data-r="1" ${s.booked ? 'checked' : ''}><span>Exam booked</span></label>
     ${s.booked ? `<div class="pl-two"><label>Exam date<input type="date" data-p="career.sec.exam" data-r="1" value="${s.exam}"></label><label>Where<input data-p="career.sec.site" placeholder="Test center or online" value="${esc(s.site)}"></label></div>` : `<label>Planning date<input type="date" data-p="career.sec.plan" data-r="1" value="${s.plan}"></label>`}
     <label class="pl-row"><input type="checkbox" data-act="c-passed" ${s.passed ? 'checked' : ''}><span>I passed Security+</span></label>
-    <p class="pl-empty">Exam format: up to 90 questions, 90 minutes, passing score 750 on a scale of 100 to 900.</p></div>`;
-  const ready = `<div class="pl-card"><h3>Exam readiness</h3><div class="cp-ready ${rd.cls}"><b>${rd.label}</b><small>${rd.n} of 4 checks passed</small></div>${rd.checks.map(x => `<div class="pl-row"><span>${x.ok ? '✅' : '⬜'} ${esc(x.t)}</span></div>`).join('')}<p class="pl-empty">Based only on your own entries. Practice exam scores vary by provider, so treat this as a guide.</p></div>`;
-  const doms = st.dom.map(x => `<div class="cp-dom"><div class="pl-row"><b>Domain ${x.n}: ${esc(x.t)}</b><small>${x.w}% of exam</small></div>${bar(pct(x.studied, x.total))}<small>${x.studied}/${x.total} studied${x.acc != null ? ' · quiz ' + x.acc + '% (' + x.answered + ')' : ''}${x.conf ? ' · confidence ' + x.conf.toFixed(1) + '/5' : ''}</small>
-    ${B('c-secopen', secOpen === x.n ? 'Hide objectives' : 'Objectives', 'data-v="' + x.n + '"')}${B('c-quiz', 'Quiz', 'data-v="' + x.n + '"')}
-    ${secOpen === x.n ? OBJ.filter(o => o.d === x.n).map(o => { const ob = s.objs[o.id] || {}; return `<div class="cp-obj"><label class="pl-row"><input type="checkbox" data-act="c-obj" data-id="${o.id}" ${ob.done ? 'checked' : ''}><span><b>${o.id}</b> ${esc(o.t)}</span><select class="cp-conf" data-act="c-conf" data-id="${o.id}">${['', 1, 2, 3, 4, 5].map(v => `<option value="${v}" ${(ob.conf || '') == v ? 'selected' : ''}>${v ? v + '/5' : 'rate'}</option>`).join('')}</select></label><small>${esc(o.k)}</small></div>`; }).join('') : ''}</div>`).join('');
-  const as = secAssign(c, t);
-  const today = `<div class="pl-card"><h3>Today's assignment</h3>${s.passed ? '<p class="pl-empty">Passed. Nothing to study.</p>' : as.ids.length ? as.ids.map(id => { const o = OBJ.find(x => x.id === id); return `<div class="cp-obj"><label class="pl-row"><input type="checkbox" data-act="c-obj" data-id="${o.id}" ${s.objs[o.id] && s.objs[o.id].done ? 'checked' : ''}><span><b>${o.id}</b> ${esc(o.t)}</span></label><small>${esc(o.k)}</small></div>`; }).join('') : '<p class="pl-empty">Study phase is complete. Take a full practice exam, log the score, then review weak areas.</p>'}
-    <div class="pl-add">${B('c-quiz', 'Start 10 questions', 'data-v="all"', 'on')}${B('c-quiz', 'Review missed', 'data-v="miss"')}${B('c-flash', 'Flashcards', 'data-v="all"')}</div>
-    <p class="pl-empty">${qToday(c, t)} questions answered today. ${D.questions.length} questions and ${D.flashcards.length} flashcards in this app.</p></div>`;
-  const scores = `<div class="pl-card"><h3>Practice exam scores</h3><p class="pl-empty">Enter real scores from practice exams you take. Nothing here is estimated.</p>
+    <p class="pl-empty">Exam (SY0-701): up to 90 questions, 90 minutes, passing score 750 on a scale of 100 to 900.</p></div>`;
+  const list = `<div class="pl-card"><h3>Security+ task list <small>${secDone(c)} of ${SEC_LIST.length} done</small></h3>${SEC_LIST.map((x, i) => `<label class="pl-row"><input type="checkbox" data-p="career.sec.list.${i}" data-r="1" ${s.list && s.list[i] ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}</div>`;
+  const scores = `<div class="pl-card"><h3>Practice exam scores</h3><p class="pl-empty">Enter real scores from practice exams you take.</p>
     ${s.scores.map((x, i) => `<div class="pl-row cp-sc"><input type="date" data-p="career.sec.scores.${i}.d" value="${x.d || ''}"><input data-p="career.sec.scores.${i}.src" placeholder="Source" value="${esc(x.src || '')}"><input type="number" data-p="career.sec.scores.${i}.score" data-r="1" placeholder="Score" value="${x.score ?? ''}" style="width:80px"><select data-p="career.sec.scores.${i}.scale" data-r="1"><option value="900" ${x.scale !== '100' ? 'selected' : ''}>of 900</option><option value="100" ${x.scale === '100' ? 'selected' : ''}>%</option></select><button class="pl-x" data-act="c-delscore" data-i="${i}">×</button></div>`).join('')}
     ${B('c-addscore', 'Add score')}</div>`;
-  const weakc = `<div class="pl-card"><h3>Weak areas</h3>${weak.map(w => `<div class="pl-row"><span>${esc(w.t)} <small>${esc(w.why)}</small></span>${w.d ? B('c-quiz', 'Quiz', 'data-v="' + w.d + '"') : B('c-quiz', 'Review', 'data-v="miss"')}</div>`).join('') || '<p class="pl-empty">Nothing flagged yet. Weak areas appear after you study and answer questions.</p>'}</div>`;
   const res = `<div class="pl-card"><h3>Free study resources</h3>${D.resources.map(r => `<p class="pl-link"><a href="${r[1]}" target="_blank" rel="noopener">${esc(r[0])}</a></p>`).join('')}<small>Official exam: SY0-701 (English version retires June 11, 2027).</small></div>`;
-  return `${QZ ? vQuiz(c) : ''}${FC ? vFlash(c) : ''}<div class="pl-grid">${booking}${ready}${today}</div><div class="pl-grid">${scores}${weakc}${res}</div><div class="pl-card"><h3>Domain progress</h3><div class="cp-doms">${doms}</div></div>
-    <div class="pl-card"><h3>Study notes</h3>${TA('career.sec.notes', 'Notes, acronyms to memorize, things to review', 5)}</div>`;
+  return `<div class="pl-grid">${booking}${list}</div><div class="pl-grid">${scores}${res}</div><div class="pl-card"><h3>Notes</h3>${TA('career.sec.notes', 'Notes, things to review', 5)}</div>`;
 }
 
 let openApp = -1, fAll = 'All';
