@@ -1140,3 +1140,4 @@ details { padding: 6px 0; border-bottom: 1px solid var(--border-color); } detail
 @media (max-width: 900px) { .cp-four { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 680px) { .cp-tiles { grid-template-columns: repeat(2, 1fr); } .cp-four, .cp-doms { grid-template-columns: 1fr; } .cp-skills { columns: 1; } .cp-xp { flex-basis: 100%; } }
 .cp-jd small { display: block; margin-top: 4px; } .pl-row .cp-chip { flex: none; }
+.cp-step span{line-height:1.45}.cp-step code,.cp-jd code{background:rgba(0,0,0,.07);padding:1px 5px;border-radius:5px;font-size:.88em;word-break:break-word}
