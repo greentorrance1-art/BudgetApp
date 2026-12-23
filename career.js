@@ -285,22 +285,141 @@ function vSec(c) {
 }
 
 let openApp = -1, fAll = 'All';
+// Job file: everything about one application (overview, match, first call, posting, call notes)
+let appTab = 'ov', editOn = false, callApp = -1, impOpen = false, impTxt = '', impMsg = '', impDup = null;
+const ATABS = [['ov', 'Overview'], ['match', 'Why I match'], ['call', 'First call'], ['post', 'Job posting'], ['det', 'Details and notes']];
+const LVL = [['strong', 'Strong match'], ['partial', 'Partly'], ['gap', 'Gap']];
+const NEWROW = { must: '', duties: '', watch: '', ask: '', match: { need: '', proof: '', lvl: 'strong', say: '' }, qa: { q: '', a: '' } };
+const arr = x => Array.isArray(x) ? x : [];
+const nl = t => esc(t).replace(/\n/g, '<br>');
+const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
+const closed = a => ['Rejected', 'Withdrawn'].includes(a.status);
+const dataSize = () => { const { plans, ...rest } = P(); return JSON.stringify(rest).length; };
+(() => { const st = document.createElement('style'); st.textContent = `
+.cj-tabs{margin:10px 0 4px}.cj-list{margin:0;padding-left:18px;font-size:14px;line-height:1.5}.cj-list li{margin:3px 0}
+.cj-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.cj-facts div{background:var(--bg-tertiary);border-radius:12px;padding:9px 12px;font-size:14px;overflow-wrap:anywhere}.cj-facts small{display:block}.cj-facts a{color:var(--text-primary)}
+.cj-m{border:1px solid var(--border-color);border-radius:12px;padding:10px 12px;margin:8px 0;font-size:14px;line-height:1.45}.cj-m p{margin:4px 0 0}.cj-m .cj-h{display:flex;gap:8px;align-items:flex-start}.cj-m .cj-h b{flex:1}
+.cj-qa{background:var(--bg-tertiary);border-radius:12px;padding:12px 14px;margin:8px 0;line-height:1.55}.cj-qa b{display:block;margin-bottom:4px}
+.cj-ed{border:1px solid var(--border-color);border-radius:12px;padding:8px 10px;margin:8px 0}.cj-ed .pl-x{float:right}
+.cj-call{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.cj-call .cj-qa{font-size:16px}.cj-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cj-top h2{flex:1;min-width:200px;font-size:20px}
+.cj-warn{background:#f3d9d4;color:#8a2a1c;border-radius:12px;padding:9px 12px;font-size:13px}
+@media (max-width:820px){.cj-call{grid-template-columns:1fr}}`; document.head.appendChild(st); })();
+
+// ---------- import a job block ----------
+function readBlock(txt) {
+  const i = txt.indexOf('{'), j = txt.lastIndexOf('}');
+  if (i < 0 || j <= i) throw new Error('That does not look like a job block. Copy the whole block, from the first { to the last }.');
+  let o; const raw = txt.slice(i, j + 1);
+  try { o = JSON.parse(raw); } catch (e) { throw new Error('Part of the block is missing or changed. Copy the whole block again and paste it with nothing added.'); }
+  const str = v => v == null ? '' : String(v).trim(), out = {};
+  ['co', 'title', 'status', 'date', 'fu', 'src', 'link', 'loc', 'req', 'resume', 'work', 'payLo', 'payHi', 'payType', 'base', 'sched', 'commute', 'oncall', 'wkend', 'adv', 'exp', 'beg', 'jd', 'about', 'payAsk', 'start'].forEach(k => { if (str(o[k])) out[k] = str(o[k]); });
+  if (!out.co || !out.title) throw new Error('The block needs a company and a job title.');
+  if (out.status && !STATUS.includes(out.status)) delete out.status;
+  ['date', 'fu'].forEach(k => { if (out[k] && !/^\d{4}-\d{2}-\d{2}$/.test(out[k])) delete out[k]; });
+  if (out.payType !== 'yr') out.payType = 'hr';
+  ['must', 'duties', 'watch', 'ask'].forEach(k => { const l = arr(o[k]).map(str).filter(Boolean); if (l.length) out[k] = l; });
+  const m = arr(o.match).filter(x => x && str(x.need)).map(x => ({ need: str(x.need), proof: str(x.proof), lvl: LVL.some(l => l[0] === x.lvl) ? x.lvl : 'partial', say: str(x.say) })); if (m.length) out.match = m;
+  const q = arr(o.qa).filter(x => x && str(x.q)).map(x => ({ q: str(x.q), a: str(x.a) })); if (q.length) out.qa = q;
+  return out;
+}
+const same = (x, y) => (x || '').trim().toLowerCase() === (y || '').trim().toLowerCase();
+function doImport(c, replace) {
+  impMsg = '';
+  let n; try { n = readBlock(impTxt); } catch (e) { impMsg = e.message; impDup = null; return; }
+  const at = c.apps.findIndex(a => same(a.co, n.co) && same(a.title, n.title));
+  if (at >= 0 && !replace) { impDup = n.co + ', ' + n.title; return; }
+  if (at >= 0) {
+    const old = c.apps[at], keep = {};
+    ['id', 'status', 'date', 'fu', 'fuDone', 'ivDate', 'ivType', 'ivDone', 'prep', 'notes', 'calls'].forEach(k => { if (old[k] !== undefined) keep[k] = old[k]; });
+    c.apps[at] = { ...old, ...n, ...keep }; openApp = at;
+  } else {
+    const st = n.status || 'Applied';
+    c.apps.unshift({ id: 'a' + Date.now(), ...n, status: st, date: n.date || (st === 'Saved' ? '' : todayS()) }); openApp = 0;
+  }
+  impOpen = false; impTxt = ''; impDup = null; appTab = 'ov'; editOn = false; fAll = 'All';
+}
+const importBox = () => `<div class="pl-card cp-form"><h3>Import a job</h3><p class="pl-empty">Paste the block Claude gives you. The whole job fills itself in.</p>
+  <textarea id="cjimp" rows="7" placeholder="Paste the block here">${esc(impTxt)}</textarea>
+  ${impMsg ? `<p class="cj-warn">${esc(impMsg)}</p>` : ''}
+  ${impDup ? `<p class="cj-warn">You already have ${esc(impDup)}. Replacing updates the job info, match list and call answers. Your status, dates, notes and call notes stay.</p><div class="pl-add">${B('c-impyes', 'Replace the job info', '', 'on')}${B('c-impno', 'Cancel')}</div>` : `<div class="pl-add">${B('c-impgo', 'Add this job', '', 'on')}${B('c-impopen', 'Cancel')}</div>`}</div>`;
+
+// ---------- applications list ----------
+function matchChip(c, a) {
+  const m = arr(a.match).filter(x => x.need);
+  if (m.length) { const s = m.filter(x => x.lvl === 'strong').length, g = m.filter(x => x.lvl === 'gap').length; return `<span class="cp-chip">${s} strong${g ? ', ' + g + ' gap' + (g > 1 ? 's' : '') : ''}</span>`; }
+  const jd = jdAnalyze(c, a.jd); return jd && jd.pct != null ? `<span class="cp-chip">${jd.pct}% match</span>` : '';
+}
 function vApps(c) {
-  const t = todayS(), list = c.apps.map((a, i) => ({ a, i })).filter(x => fAll === 'All' || x.a.status === fAll).sort((x, y) => (y.a.date || '').localeCompare(x.a.date || ''));
+  const list = c.apps.map((a, i) => ({ a, i })).filter(x => fAll === 'All' || x.a.status === fAll).sort((x, y) => (y.a.date || '').localeCompare(x.a.date || ''));
   const counts = STATUS.map(s => [s, c.apps.filter(a => a.status === s).length]);
-  const head = `<div class="pl-card"><div class="pl-row"><h3 style="margin:0">Applications</h3>${B('c-addapp', 'Add application', '', 'on')}</div>
+  const big = dataSize() > 700000;
+  const head = `<div class="pl-card"><div class="pl-row"><h3 style="margin:0;flex:1">Applications</h3>${B('c-impopen', 'Import job', '', 'on')}${B('c-addapp', 'Add by hand')}</div>
     <div class="pl-pills">${['All', ...STATUS].map(s => `<button class="${fAll === s ? 'on' : ''}" data-act="c-fapp" data-v="${s}">${s}${s !== 'All' ? ' ' + (counts.find(x => x[0] === s)[1]) : ' ' + c.apps.length}</button>`).join('')}</div>
-    <p class="pl-empty">Your minimum is ${money(FLOOR)} a year ($26/hr). Preferred is ${money(PREF_LO)} to ${money(PREF_HI)} ($28 to $32/hr). Remote, hybrid, and on-site roles are all tracked.</p></div>`;
+    <p class="pl-empty">Your minimum is ${money(FLOOR)} a year ($26/hr). Preferred is ${money(PREF_LO)} to ${money(PREF_HI)} ($28 to $32/hr). Remote, hybrid, and on-site roles are all tracked.</p>
+    ${big ? `<p class="cj-warn">Your planner is getting close to its storage limit. Clear the saved postings from Rejected and Withdrawn jobs to free up space.</p>${B('c-shrink', 'Clear old postings')}` : ''}</div>${impOpen ? importBox() : ''}`;
   const rows = list.map(({ a, i }) => {
     const an = annual(a), top = an.hi || an.lo, flag = !top ? '' : top < FLOOR ? '<span class="cp-chip bad">below minimum</span>' : top >= PREF_LO ? '<span class="cp-chip ok">meets preferred</span>' : '<span class="cp-chip">above minimum</span>';
-    const open = openApp === i, jd = jdAnalyze(c, a.jd);
-    return `<div class="pl-card cp-app"><div class="pl-row"><button class="cp-appbtn" data-act="c-openapp" data-i="${i}"><b>${esc(a.co || 'New application')}</b><span>${esc(a.title || '')}</span></button><span class="cp-chip">${a.status}</span>${flag}${jd && jd.pct != null ? `<span class="cp-chip">${jd.pct}% match</span>` : ''}<button class="pl-x" data-act="c-delapp" data-i="${i}">×</button></div>
-    ${open ? appEditor(c, a, i, jd, an) : `<small>${a.date ? 'Applied ' + fmt(a.date) : 'Not applied yet'}${a.work ? ' · ' + a.work : ''}${fuDate(a) && a.status === 'Applied' && !a.fuDone ? ' · follow up ' + fmt(fuDate(a)) : ''}${a.ivDate ? ' · interview ' + fmt(a.ivDate) : ''}</small>`}</div>`;
-  }).join('') || '<div class="pl-card"><p class="pl-empty">No applications yet. Add the first one. Only count applications you actually submitted.</p></div>';
+    const open = openApp === i;
+    return `<div class="pl-card cp-app"><div class="pl-row"><button class="cp-appbtn" data-act="c-openapp" data-i="${i}"><b>${esc(a.co || 'New application')}</b><span>${esc(a.title || '')}</span></button><span class="cp-chip">${a.status}</span>${flag}${matchChip(c, a)}<button class="pl-x" data-act="c-delapp" data-i="${i}" title="Delete">×</button></div>
+    ${open ? jobFile(c, a, i, an) : `<small>${a.date ? 'Applied ' + fmt(a.date) : 'Not applied yet'}${a.work ? ' · ' + esc(a.work) : ''}${fuDate(a) && a.status === 'Applied' && !a.fuDone ? ' · follow up ' + fmt(fuDate(a)) : ''}${a.ivDate ? ' · interview ' + fmt(a.ivDate) : ''}</small>`}</div>`;
+  }).join('') || '<div class="pl-card"><p class="pl-empty">No applications here yet. Use Import job, or add one by hand.</p></div>';
   const iv = `<div class="pl-card"><h3>Interview prep: 12 core questions</h3><p class="pl-empty">Write your answers in your own words. Use real examples.</p>${D.interview.map(([q, h], i) => `<details><summary>${esc(q)}${c.ivq[i] ? ' ✓' : ''}</summary><small>${esc(h)}</small>${TA('career.ivq.' + i, 'Your answer', 4)}</details>`).join('')}</div>`;
   return head + rows + iv;
 }
-function appEditor(c, a, i, jd, an) {
+
+// ---------- one job ----------
+function jobFile(c, a, i, an) {
+  const body = { ov: tOver, match: tMatch, call: tCall, post: tPost, det: tDet }[appTab] || tOver;
+  const canEdit = ['ov', 'match', 'call'].includes(appTab);
+  return `<div class="cj-top cj-tabs"><div class="pl-pills" style="flex:1">${ATABS.map(([k, n]) => `<button class="${appTab === k ? 'on' : ''}" data-act="c-atab" data-v="${k}">${n}</button>`).join('')}</div>${canEdit ? B('c-aedit', editOn ? 'Done editing' : 'Edit') : ''}${B('c-call', 'Open call view', `data-i="${i}"`, 'on')}</div>${body(c, a, i, an)}`;
+}
+const pathOf = (i, k) => 'career.apps.' + i + '.' + k;
+const bullets = l => `<ul class="cj-list">${arr(l).filter(Boolean).map(x => `<li>${nl(x)}</li>`).join('')}</ul>`;
+const edList = (a, i, k, ph) => arr(a[k]).map((x, n) => `<div class="pl-row"><input data-p="${pathOf(i, k)}.${n}" placeholder="${ph}" value="${esc(x)}"><button class="pl-x" data-act="c-ldel" data-i="${i}" data-k="${k}" data-n="${n}" title="Remove">×</button></div>`).join('') + B('c-ladd', 'Add', `data-i="${i}" data-k="${k}"`);
+const section = (a, i, k, title, ph) => editOn ? `<div class="cp-form"><h4>${title}</h4>${edList(a, i, k, ph)}</div>` : arr(a[k]).filter(Boolean).length ? `<h4>${title}</h4>${bullets(a[k])}` : '';
+const payText = a => { const f = n => '$' + (+n).toLocaleString('en-US', { minimumFractionDigits: a.payType === 'yr' ? 0 : 2 }); return a.payLo || a.payHi ? [a.payLo, a.payHi].filter(Boolean).map(f).join(' to ') + (a.payType === 'yr' ? ' a year' : ' an hour') : ''; };
+function facts(a) {
+  const u = safeUrl(a.link), f = [['Pay', payText(a)], ['Location', a.loc], ['Work type', a.work], ['Schedule', a.sched], ['On-call', a.oncall], ['Resume I sent', a.resume], ['Job number', a.req], ['Applied', a.date ? fmt(a.date) : ''], ['Follow up', a.status === 'Applied' && !a.fuDone ? fmt(fuDate(a)) : '']].filter(x => x[1]);
+  return `<div class="cj-facts">${f.map(([n, v]) => `<div><small>${n}</small>${esc(v)}</div>`).join('')}${u ? `<div><small>Posting</small><a href="${esc(u)}" target="_blank" rel="noopener">Open the job page</a></div>` : ''}</div>`;
+}
+function tOver(c, a, i) {
+  const none = !a.about && !arr(a.duties).length && !arr(a.must).length && !arr(a.watch).length;
+  const ed = editOn ? `<div class="cp-form"><label>About this job${TA(pathOf(i, 'about'), 'One or two sentences', 3)}</label><div class="pl-two"><label>Location${P_(pathOf(i, 'loc'), 'City or Remote')}</label><label>Job page link${P_(pathOf(i, 'link'), 'https://')}</label></div><div class="pl-two"><label>Resume I sent${P_(pathOf(i, 'resume'), 'Which version')}</label><label>Job number${P_(pathOf(i, 'req'), '')}</label></div></div>` : a.about ? `<p style="font-size:14px;line-height:1.5">${nl(a.about)}</p>` : '';
+  return `${facts(a)}${ed}${section(a, i, 'duties', "What you'd do", 'A duty')}${section(a, i, 'must', 'What they ask for', 'A requirement')}${section(a, i, 'watch', 'Know before you say yes', 'Something to check')}${none && !editOn ? '<p class="pl-empty">Nothing filled in yet. Tap Edit, or use Import job.</p>' : ''}`;
+}
+function tMatch(c, a, i) {
+  const m = arr(a.match);
+  if (editOn) return `<div class="cp-form">${m.map((x, n) => { const b = pathOf(i, 'match') + '.' + n + '.'; return `<div class="cj-ed"><button class="pl-x" data-act="c-ldel" data-i="${i}" data-k="match" data-n="${n}" title="Remove">×</button><label>What they want${P_(b + 'need', '')}</label><label>My proof${TA(b + 'proof', 'The job, certificate or result that proves it', 2)}</label><label>How strong${SEL(b + 'lvl', LVL)}</label><label>What to say about it${TA(b + 'say', 'Optional', 2)}</label></div>`; }).join('')}${B('c-ladd', 'Add a match', `data-i="${i}" data-k="match"`)}</div>`;
+  if (!m.length) return '<p class="pl-empty">No match list yet. Tap Edit, or use Import job.</p>';
+  return LVL.map(([k, n]) => { const xs = m.filter(x => x.lvl === k); return xs.length ? `<h4>${n} (${xs.length})</h4>` + xs.map(x => matchRow(x, n)).join('') : ''; }).join('');
+}
+const matchRow = (x) => `<div class="cj-m"><div class="cj-h"><b>${esc(x.need)}</b><span class="cp-chip ${x.lvl === 'strong' ? 'ok' : x.lvl === 'gap' ? 'bad' : ''}">${(LVL.find(l => l[0] === x.lvl) || LVL[1])[1]}</span></div>${x.proof ? `<p>${nl(x.proof)}</p>` : ''}${x.say ? `<p><b>Say:</b> ${nl(x.say)}</p>` : ''}</div>`;
+const qaHtml = a => arr(a.qa).filter(x => x.q).map(x => `<div class="cj-qa"><b>${esc(x.q)}</b>${x.a ? nl(x.a) : '<small>No answer written yet.</small>'}</div>`).join('');
+const askNow = a => (a.payAsk || a.start) ? `<div class="cj-facts">${a.payAsk ? `<div><small>My pay number</small><b>${esc(a.payAsk)}</b></div>` : ''}${a.start ? `<div><small>When I can start</small><b>${esc(a.start)}</b></div>` : ''}</div>` : '';
+function tCall(c, a, i) {
+  if (editOn) return `<div class="cp-form"><div class="pl-two"><label>My pay number${P_(pathOf(i, 'payAsk'), '$29.50 an hour')}</label><label>When I can start${P_(pathOf(i, 'start'), 'Two weeks after an offer')}</label></div><h4>Their questions, my answers</h4>${arr(a.qa).map((x, n) => { const b = pathOf(i, 'qa') + '.' + n + '.'; return `<div class="cj-ed"><button class="pl-x" data-act="c-ldel" data-i="${i}" data-k="qa" data-n="${n}" title="Remove">×</button><label>They ask${P_(b + 'q', '')}</label><label>I say${TA(b + 'a', '', 4)}</label></div>`; }).join('')}${B('c-ladd', 'Add a question', `data-i="${i}" data-k="qa"`)}<h4>Questions I ask them</h4>${edList(a, i, 'ask', 'A question')}</div>` + callLog(a, i);
+  const q = qaHtml(a);
+  return `${askNow(a)}${q ? '<h4>Their questions, my answers</h4>' + q : '<p class="pl-empty">No answers yet. Tap Edit, or use Import job.</p>'}${section(a, i, 'ask', 'Questions I ask them', '')}${callLog(a, i)}`;
+}
+function callLog(a, i) {
+  return `<div class="cp-form"><h4>Call notes</h4>${arr(a.calls).map((x, n) => { const b = pathOf(i, 'calls') + '.' + n + '.'; return `<div class="cj-ed"><button class="pl-x" data-act="c-ldel" data-i="${i}" data-k="calls" data-n="${n}" title="Remove">×</button><div class="pl-two"><label>Date<input type="date" data-p="${b}d" value="${esc(x.d)}"></label><label>Who I talked to${P_(b + 'who', 'Name and title')}</label></div><label>What they said${TA(b + 'said', '', 4)}</label><label>Next step${P_(b + 'next', '')}</label></div>`; }).join('') || '<p class="pl-empty">No calls yet.</p>'}${B('c-calladd', 'Start notes for a call', `data-i="${i}"`)}</div>`;
+}
+function tPost(c, a, i) {
+  const jd = jdAnalyze(c, a.jd);
+  return `<div class="cp-form"><p class="pl-empty">Paste the full posting here so you still have it if they take it down.</p>${TA(pathOf(i, 'jd'), 'Paste the full job description here', 10)}${B('c-jdcheck', 'Compare with my skills')}</div>${jd ? jdHtml(jd) : ''}`;
+}
+function vCall(c) {
+  const i = callApp, a = c.apps[i], m = arr(a.match).filter(x => x.need), strong = m.filter(x => x.lvl === 'strong'), rest = m.filter(x => x.lvl !== 'strong');
+  const fact = [payText(a), a.work, a.loc].filter(Boolean).join(' · ');
+  return `<div class="pl-card"><div class="cj-top"><h2>${esc(a.co || 'Application')}<br><small>${esc(a.title || '')}${fact ? ' · ' + esc(fact) : ''}</small></h2><div class="cp-form">${SEL(pathOf(i, 'status'), STATUS, 1)}</div>${B('c-callend', 'Close call view')}</div>${askNow(a)}</div>
+    <div class="cj-call"><div><div class="pl-card"><h3>What I say</h3>${qaHtml(a) || '<p class="pl-empty">No answers yet.</p>'}</div></div>
+    <div><div class="pl-card" style="margin-bottom:12px">${callLog(a, i)}</div>
+    ${arr(a.ask).length ? `<div class="pl-card" style="margin-bottom:12px"><h3>Questions I ask them</h3>${bullets(a.ask)}</div>` : ''}
+    ${strong.length ? `<div class="pl-card" style="margin-bottom:12px"><h3>Why I match</h3>${strong.map(x => `<p style="font-size:14px;line-height:1.45"><b>${esc(x.need)}:</b> ${nl(x.proof)}</p>`).join('')}</div>` : ''}
+    ${rest.length ? `<div class="pl-card" style="margin-bottom:12px"><h3>If they bring up a gap</h3>${rest.map(x => `<p style="font-size:14px;line-height:1.45"><b>${esc(x.need)}:</b> ${nl(x.say || x.proof)}</p>`).join('')}</div>` : ''}
+    ${arr(a.watch).length ? `<div class="pl-card"><h3>Know before you say yes</h3>${bullets(a.watch)}</div>` : ''}</div></div>`;
+}
+function tDet(c, a, i, an) {
   const b = 'career.apps.' + i + '.', pr = ['research', 'stories', 'questions', 'setup', 'thanks'], prn = { research: 'Researched the company', stories: 'Prepared 3 STAR stories', questions: 'Prepared questions to ask them', setup: 'Tested camera, mic, and internet', thanks: 'Sent thank-you note' };
   return `<div class="cp-form">
     <div class="pl-two"><label>Company${P_(b + 'co', 'Company')}</label><label>Job title${P_(b + 'title', 'Title')}</label></div>
@@ -313,8 +432,6 @@ function appEditor(c, a, i, jd, an) {
     <div class="pl-two"><label>Required experience${P_(b + 'exp', 'e.g. 1 year help desk')}</label><label>Beginner eligible${SEL(b + 'beg', [['', '?'], 'Yes', 'Maybe', 'No'])}</label></div>
     <div class="pl-two"><label>Interview date<input type="date" data-p="${b}ivDate" data-r="1" value="${a.ivDate || ''}"></label><label>Interview type${P_(b + 'ivType', 'Phone, video, on-site')}</label></div>
     ${a.ivDate ? `<h4>Interview preparation</h4>${pr.map(k => `<label class="pl-row"><input type="checkbox" data-p="${b}prep.${k}" data-r="1" ${a.prep && a.prep[k] ? 'checked' : ''}><span>${prn[k]}</span></label>`).join('')}` : ''}
-    <h4>Paste the job description</h4>${TA(b + 'jd', 'Paste the full job description here', 7)}
-    ${jd ? jdHtml(jd) : '<p class="pl-empty">Paste a description to compare it with your skills.</p>'}
     <label>Notes${TA(b + 'notes', 'Recruiter name, next step, anything to remember', 3)}</label></div>`;
 }
 function jdHtml(j) {
@@ -356,12 +473,13 @@ function vQual(c) {
 const API = {
   view() {
     const c = ens(); logToday(c);
+    if (c.sub === 'apps' && callApp >= 0 && c.apps[callApp]) return vCall(c);
     const body = { today: vToday, road: vRoad, sec: vSec, apps: vApps, labs: vLabs, qual: vQual }[c.sub] || vToday;
     return dashboard(c) + `<div class="cp-subs">${SUBS.map(([k, n]) => `<button class="${c.sub === k ? 'on' : ''}" data-act="c-sub" data-v="${k}">${n}</button>`).join('')}</div>` + body(c);
   },
   act(a, b) {
     const c = ens(), v = b.dataset.v, i = +b.dataset.i;
-    if (a === 'c-sub') { c.sub = v; PL.goCareer(); }
+    if (a === 'c-sub') { c.sub = v; callApp = -1; PL.goCareer(); }
     else if (a === 'c-lv') c.lv = +v;
     else if (a === 'c-obj') { const o = c.sec.objs[b.dataset.id] || (c.sec.objs[b.dataset.id] = {}); o.done = b.checked; o.on = b.checked ? todayS() : ''; }
     else if (a === 'c-conf') { const o = c.sec.objs[b.dataset.id] || (c.sec.objs[b.dataset.id] = {}); o.conf = +b.value || 0; }
@@ -380,9 +498,21 @@ const API = {
     else if (a === 'c-delscore') c.sec.scores.splice(i, 1);
     else if (a === 'c-snooze') { c.tasks[i].due = addDays(todayS(), +b.dataset.n); }
     else if (a === 'c-fudone') { c.apps[i].fuDone = b.checked; }
-    else if (a === 'c-addapp') { c.apps.unshift({ id: 'a' + Date.now(), status: 'Applied', date: todayS(), co: '', title: '', payType: 'hr' }); openApp = 0; fAll = 'All'; }
-    else if (a === 'c-delapp') { c.apps.splice(i, 1); openApp = -1; }
-    else if (a === 'c-openapp') openApp = openApp === i ? -1 : i;
+    else if (a === 'c-addapp') { c.apps.unshift({ id: 'a' + Date.now(), status: 'Applied', date: todayS(), co: '', title: '', payType: 'hr' }); openApp = 0; fAll = 'All'; appTab = 'det'; editOn = false; }
+    else if (a === 'c-delapp') { const x = c.apps[i]; if (!x || !confirm('Delete ' + (x.co || 'this application') + ' and all its notes? This cannot be undone.')) return; c.apps.splice(i, 1); openApp = -1; callApp = -1; }
+    else if (a === 'c-openapp') { openApp = openApp === i ? -1 : i; appTab = 'ov'; editOn = false; }
+    else if (a === 'c-atab') { appTab = v; editOn = false; }
+    else if (a === 'c-aedit') editOn = !editOn;
+    else if (a === 'c-call') { callApp = i; openApp = i; editOn = false; window.scrollTo(0, 0); }
+    else if (a === 'c-callend') { callApp = -1; appTab = 'call'; }
+    else if (a === 'c-jdcheck') { /* the redraw after this shows the comparison */ }
+    else if (a === 'c-ladd') { const k = b.dataset.k, x = c.apps[i]; if (!(k in NEWROW)) return; x[k] = arr(x[k]); x[k].push(typeof NEWROW[k] === 'string' ? '' : { ...NEWROW[k] }); }
+    else if (a === 'c-ldel') { const k = b.dataset.k, l = arr(c.apps[i][k]), n = +b.dataset.n, x = l[n]; if (k === 'calls' && x && (x.who || x.said || x.next) && !confirm('Delete these call notes?')) return; l.splice(n, 1); }
+    else if (a === 'c-calladd') { const x = c.apps[i]; x.calls = arr(x.calls); x.calls.unshift({ d: todayS(), who: '', said: '', next: '' }); }
+    else if (a === 'c-impopen') { impOpen = !impOpen; impMsg = ''; impDup = null; if (!impOpen) impTxt = ''; }
+    else if (a === 'c-impgo' || a === 'c-impyes') { const el = document.getElementById('cjimp'); impTxt = el ? el.value : impTxt; doImport(c, a === 'c-impyes'); }
+    else if (a === 'c-impno') impDup = null;
+    else if (a === 'c-shrink') { const l = c.apps.filter(x => closed(x) && x.jd); if (!l.length) { alert('No saved postings to clear. Mark jobs as Rejected or Withdrawn first.'); return; } if (!confirm('Clear the full posting text from ' + l.length + ' closed job' + (l.length > 1 ? 's' : '') + '? Everything else stays.')) return; l.forEach(x => { x.jd = ''; }); }
     else if (a === 'c-fapp') fAll = v;
     else if (a === 'c-addqual') c.qual.push({ n: '', s: 'need' });
     else if (a === 'c-delqual') c.qual.splice(i, 1);
