@@ -7,7 +7,7 @@ const P = () => PL.P();
 const FLOOR = 54080, PREF_LO = 58240, PREF_HI = 66560; // $26/hr, $28/hr, $32/hr
 const STATUS = ['Saved', 'Applied', 'Screening', 'Interview', 'Offer', 'Rejected', 'Withdrawn'];
 const AREAS = ['Security+', 'Lab', 'Portfolio', 'Applications', 'Interviews', 'WGU', 'Offer'];
-const SUBS = [['today', 'Today'], ['road', 'Roadmap'], ['sec', 'Security+'], ['apps', 'Applications'], ['labs', 'Labs'], ['qual', 'Qualifications']];
+const SUBS = [['today', 'Today'], ['road', 'Roadmap'], ['sec', 'Security+'], ['apps', 'Applications'], ['labs', 'Labs'], ['qual', 'Qualifications'], ['wins', 'My Wins']];
 const applied = a => !!(a.status && a.status !== 'Saved' && (a.co || '').trim());
 const dayDiff = (a, b) => Math.round((pd(b) - pd(a)) / 864e5);
 const fmt = (s, o) => s ? pd(s).toLocaleDateString('en-US', o || { month: 'short', day: 'numeric' }) : '';
@@ -303,7 +303,9 @@ const dataSize = () => { const { plans, ...rest } = P(); return JSON.stringify(r
 .cj-ed{border:1px solid var(--border-color);border-radius:12px;padding:8px 10px;margin:8px 0}.cj-ed .pl-x{float:right}
 .cj-call{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.cj-call .cj-qa{font-size:16px}.cj-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cj-top h2{flex:1;min-width:200px;font-size:20px}
 .cj-warn{background:#f3d9d4;color:#8a2a1c;border-radius:12px;padding:9px 12px;font-size:13px}
-@media (max-width:820px){.cj-call{grid-template-columns:1fr}}`; document.head.appendChild(st); })();
+.cj-stage{display:flex;flex-direction:column;gap:6px;padding:4px 0 8px;border-bottom:1px solid var(--border-color)}.cj-win{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--border-color);font-size:14px;line-height:1.5}.cj-win:last-child{border-bottom:0}.cj-win div{flex:1}.cj-win small{display:block}
+.cj-wins{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.cj-page .pl-card{margin-bottom:12px}
+@media (max-width:820px){.cj-wins{grid-template-columns:1fr}.cj-call{grid-template-columns:1fr}}`; document.head.appendChild(st); })();
 
 // ---------- import a job block ----------
 function readBlock(txt) {
@@ -363,15 +365,17 @@ function vApps(c) {
     return `<div class="pl-card cp-app"><div class="pl-row"><button class="cp-appbtn" data-act="c-openapp" data-i="${i}"><b>${esc(a.co || 'New application')}</b><span>${esc(a.title || '')}</span></button><span class="cp-chip">${a.status}</span>${flag}${matchChip(c, a)}<button class="pl-x" data-act="c-delapp" data-i="${i}" title="Delete">×</button></div>
     ${open ? jobFile(c, a, i, an) : `<small>${a.date ? 'Applied ' + fmt(a.date) : 'Not applied yet'}${a.work ? ' · ' + esc(a.work) : ''}${fuDate(a) && a.status === 'Applied' && !a.fuDone ? ' · follow up ' + fmt(fuDate(a)) : ''}${a.ivDate ? ' · interview ' + fmt(a.ivDate) : ''}</small>`}</div>`;
   }).join('') || '<div class="pl-card"><p class="pl-empty">No applications here yet. Use Import job, or add one by hand.</p></div>';
-  const iv = `<div class="pl-card"><h3>Interview prep: 12 core questions</h3><p class="pl-empty">Write your answers in your own words. Use real examples.</p>${D.interview.map(([q, h], i) => `<details><summary>${esc(q)}${c.ivq[i] ? ' ✓' : ''}</summary><small>${esc(h)}</small>${TA('career.ivq.' + i, 'Your answer', 4)}</details>`).join('')}</div>`;
-  return head + rows + iv;
+  return head + rows;
 }
+
+const STAGE_HELP = { Saved: 'You want to apply but have not yet.', Applied: 'You sent it and are waiting to hear back.', Screening: 'They contacted you: a first call, email or test.', Interview: 'You have an interview set up or have done one.', Offer: 'They offered you the job.', Rejected: 'They said no.', Withdrawn: 'You decided not to go forward.' };
+const stageRow = (a, i) => `<div class="cj-stage"><small>Where this job stands. Tap to move it.</small><div class="pl-pills">${STATUS.map(x => `<button class="${a.status === x ? 'on' : ''}" data-act="c-stage" data-i="${i}" data-v="${x}">${x}</button>`).join('')}</div><small>${STAGE_HELP[a.status] || ''}</small>${a.status === 'Interview' ? `<div class="cp-form pl-two"><label>Interview date<input type="date" data-p="career.apps.${i}.ivDate" data-r="1" value="${esc(a.ivDate || '')}"></label><label>Interview type${P_('career.apps.' + i + '.ivType', 'Phone, video, on-site')}</label></div>` : ''}</div>`;
 
 // ---------- one job ----------
 function jobFile(c, a, i, an) {
   const body = { ov: tOver, match: tMatch, call: tCall, post: tPost, det: tDet }[appTab] || tOver;
   const canEdit = ['ov', 'match', 'call'].includes(appTab);
-  return `<div class="cj-top cj-tabs"><div class="pl-pills" style="flex:1">${ATABS.map(([k, n]) => `<button class="${appTab === k ? 'on' : ''}" data-act="c-atab" data-v="${k}">${n}</button>`).join('')}</div>${canEdit ? B('c-aedit', editOn ? 'Done editing' : 'Edit') : ''}${B('c-call', 'Open call view', `data-i="${i}"`, 'on')}</div>${body(c, a, i, an)}`;
+  return `${stageRow(a, i)}<div class="cj-top cj-tabs"><div class="pl-pills" style="flex:1">${ATABS.map(([k, n]) => `<button class="${appTab === k ? 'on' : ''}" data-act="c-atab" data-v="${k}">${n}</button>`).join('')}</div>${canEdit ? B('c-aedit', editOn ? 'Done editing' : 'Edit') : ''}${B('c-call', 'Open call view', `data-i="${i}"`, 'on')}</div>${body(c, a, i, an)}`;
 }
 const pathOf = (i, k) => 'career.apps.' + i + '.' + k;
 const bullets = l => `<ul class="cj-list">${arr(l).filter(Boolean).map(x => `<li>${nl(x)}</li>`).join('')}</ul>`;
@@ -415,6 +419,7 @@ function vCall(c) {
     <div class="cj-call"><div><div class="pl-card"><h3>What I say</h3>${qaHtml(a) || '<p class="pl-empty">No answers yet.</p>'}</div></div>
     <div><div class="pl-card" style="margin-bottom:12px">${callLog(a, i)}</div>
     ${arr(a.ask).length ? `<div class="pl-card" style="margin-bottom:12px"><h3>Questions I ask them</h3>${bullets(a.ask)}</div>` : ''}
+    <div class="pl-card" style="margin-bottom:12px"><details><summary>My Wins</summary>${WGROUPS.filter(g => ['num', 'cust', 'story'].includes(g[0])).map(([g, n]) => { const xs = wins(c).filter(x => x.g === g && x.t); return xs.length ? `<h4>${n}</h4>${xs.map(winRow).join('')}` : ''; }).join('')}</details></div>
     ${strong.length ? `<div class="pl-card" style="margin-bottom:12px"><h3>Why I match</h3>${strong.map(x => `<p style="font-size:14px;line-height:1.45"><b>${esc(x.need)}:</b> ${nl(x.proof)}</p>`).join('')}</div>` : ''}
     ${rest.length ? `<div class="pl-card" style="margin-bottom:12px"><h3>If they bring up a gap</h3>${rest.map(x => `<p style="font-size:14px;line-height:1.45"><b>${esc(x.need)}:</b> ${nl(x.say || x.proof)}</p>`).join('')}</div>` : ''}
     ${arr(a.watch).length ? `<div class="pl-card"><h3>Know before you say yes</h3>${bullets(a.watch)}</div>` : ''}</div></div>`;
@@ -440,6 +445,46 @@ function jdHtml(j) {
     <small>Skills you have</small><div class="cp-chips">${chips(j.have, 'ok')}</div><small>Skills to build or review</small><div class="cp-chips">${chips(j.gap, 'bad')}</div>
     <div class="cp-chips">${j.remote ? '<span class="cp-chip ok">Remote mentioned</span>' : ''}${j.hybrid ? '<span class="cp-chip">Hybrid mentioned</span>' : ''}${j.onsite ? '<span class="cp-chip">On-site mentioned</span>' : ''}${j.oncall ? '<span class="cp-chip bad">On-call or after hours</span>' : ''}${j.weekend ? '<span class="cp-chip bad">Weekends or holidays</span>' : ''}${j.shift ? '<span class="cp-chip">Shifts</span>' : ''}${j.yrs != null ? `<span class="cp-chip ${j.yrs >= 3 ? 'bad' : ''}">${j.yrs}+ years mentioned</span>` : ''}</div>
     ${j.pay.length ? `<small>Pay text found: ${esc(j.pay.join(', '))}</small>` : ''}<small>This is a keyword comparison, not a guarantee. Read the posting yourself.</small></div>`;
+}
+// ---------- My Wins: proof to use in calls and interviews ----------
+const WGROUPS = [['num', 'Numbers and recognition'], ['cust', 'What customers say'], ['story', 'Stories to tell'], ['tech', 'Tech and training'], ['jobs', 'Proof from every job']];
+const W = (g, t, u) => ({ g, t, u: u || '' });
+const WINS = () => [
+  W('num', '100% on a mystery shop in December 2026. Full marks on all 13 measures.', 'How do you know you give good service?'),
+  W('num', '16 Google reviews mention me by name, September 2025 to November 2026.', 'What would your customers say about you?'),
+  W('num', 'Top 15 in the country for one day in October 2026, with more than $20,000 in sales. My district manager recognized me for it.', 'What are you most proud of?'),
+  W('num', 'Went from #14 to #6 in my district in one sales period, with my sales up 129.6%.', 'Tell me about a time you improved.'),
+  W('cust', '"His customer service was outstanding" (July 2026)', 'Customer or member service jobs'),
+  W('cust', '"Asked very specific questions as to what we were looking" (September 2026)', 'How do you figure out what someone needs?'),
+  W('cust', '"He answered my questions fully" (March 2026)', 'Can you explain things clearly?'),
+  W('cust', '"Torrance immediately contacted the warehouse" (March 2026)', 'Do you follow through?'),
+  W('cust', '"Very kind and respectful" (mystery shopper, December 2026)', 'Healthcare and member service jobs'),
+  W('story', 'Upset customer: The warehouse delivered the wrong mattress and the customer was ready to cancel. I listened, told them I had their back and explained what would happen next. They calmed down and kept the order.', 'Tell me about an upset customer.'),
+  W('story', 'Tight deadline: A customer needed a mattress within two days, but it was out of stock and the wrong replacement was about to ship. I contacted the warehouse right away while they were in the store. They left a Google review calling me "fantastic."', 'Tell me about a problem you solved fast.'),
+  W('story', 'Extra mile: Customers came in near closing to buy bedding for a new home in another area. My coworker and I stayed until they were done and arranged delivery from a North Carolina warehouse. They left a positive review.', 'Tell me about going above and beyond.'),
+  W('story', 'Fixed it without being asked: My trading app had no login protecting private data. I added secure login and rules so each person can reach only their own data.', 'Tell me about a problem you found yourself.'),
+  W('story', 'Learned fast: I had no background in login systems. I learned from the documentation, tested it and got it working on my live app.', 'Tell me about learning something new.'),
+  W('tech', 'Google IT Support Professional Certificate, September 2026. 6 courses.', 'What IT training do you have?'),
+  W('tech', 'Built and published my own web app with JavaScript and Firebase, including user login.', 'Do you have hands-on tech experience?'),
+  W('tech', 'Built a performance tracker from Power BI data that compares nine measures with district benchmarks.', 'Have you worked with data or reports?'),
+  W('tech', 'Google Data Analytics Certificate (January 2024) and IBM cybersecurity course (August 2023). Studying for Security+.', 'How do you keep learning?'),
+  W('jobs', 'Mattress Firm: resolve complaints and failed deliveries by phone, text and Podium, and handle orders, payments and inventory.', 'Problem solving, systems, accuracy'),
+  W('jobs', 'Tempus Unlimited: hands-on daily support for clients, with regular documentation.', 'Patience, reliability'),
+  W('jobs', 'Autism Services Association: followed support plans and strict protocols, and logged incidents and progress.', 'Procedures, privacy, documentation'),
+  W('jobs', 'Hunter Protective Services: helped customers every day with questions, problems and discrepancies, and wrote incident reports for each shift.', 'Staying calm, clear reports')
+];
+let winEdit = false;
+const wins = c => { if (!Array.isArray(c.wins)) c.wins = WINS(); return c.wins; };
+const winRow = x => `<div class="cj-win"><div>${nl(x.t)}${x.u ? `<small>Use for: ${esc(x.u)}</small>` : ''}</div></div>`;
+function vWins(c) {
+  const l = wins(c).map((x, n) => ({ x, n }));
+  const card = ([g, name]) => { const xs = l.filter(y => y.x.g === g); if (!xs.length && !winEdit) return '';
+    return `<div class="pl-card"><h3>${name}</h3>${winEdit ? `<div class="cp-form">${xs.map(({ x, n }) => `<div class="cj-ed"><button class="pl-x" data-act="c-windel" data-n="${n}" title="Remove">×</button><label>The win${TA('career.wins.' + n + '.t', '', 3)}</label><label>Use for${P_('career.wins.' + n + '.u', 'The question it answers')}</label></div>`).join('')}${B('c-winadd', 'Add one', `data-v="${g}"`)}</div>` : xs.map(y => winRow(y.x)).join('')}</div>`; };
+  const col = ks => `<div>${WGROUPS.filter(g => ks.includes(g[0])).map(card).join('')}</div>`;
+  const done = D.interview.filter((_, i) => c.ivq[i]).length;
+  return `<div class="cj-page"><div class="pl-card"><div class="pl-row"><h3 style="margin:0;flex:1">My Wins</h3>${B('c-winedit', winEdit ? 'Done editing' : 'Edit')}</div><p class="pl-empty">Real proof to use on calls and in interviews. Pick two or three that fit the job. Leave out customer names, coworker names and private store numbers.</p></div>
+    <div class="cj-wins">${col(['num', 'cust', 'jobs'])}${col(['story', 'tech'])}</div>
+    <div class="pl-card"><details><summary>Practice questions (${done} of ${D.interview.length} answered)</summary><p class="pl-empty">Optional. Write your answers in your own words.</p>${D.interview.map(([q, h], i) => `<details><summary>${esc(q)}${c.ivq[i] ? ' ✓' : ''}</summary><small>${esc(h)}</small>${TA('career.ivq.' + i, 'Your answer', 4)}</details>`).join('')}</details></div></div>`;
 }
 function code(t) { return esc(t).replace(/`([^`]+)`/g, '<code>$1</code>'); }
 function vLabs(c) {
@@ -474,7 +519,7 @@ const API = {
   view() {
     const c = ens(); logToday(c);
     if (c.sub === 'apps' && callApp >= 0 && c.apps[callApp]) return vCall(c);
-    const body = { today: vToday, road: vRoad, sec: vSec, apps: vApps, labs: vLabs, qual: vQual }[c.sub] || vToday;
+    const body = { today: vToday, road: vRoad, sec: vSec, apps: vApps, labs: vLabs, qual: vQual, wins: vWins }[c.sub] || vToday;
     return dashboard(c) + `<div class="cp-subs">${SUBS.map(([k, n]) => `<button class="${c.sub === k ? 'on' : ''}" data-act="c-sub" data-v="${k}">${n}</button>`).join('')}</div>` + body(c);
   },
   act(a, b) {
@@ -501,6 +546,10 @@ const API = {
     else if (a === 'c-addapp') { c.apps.unshift({ id: 'a' + Date.now(), status: 'Applied', date: todayS(), co: '', title: '', payType: 'hr' }); openApp = 0; fAll = 'All'; appTab = 'det'; editOn = false; }
     else if (a === 'c-delapp') { const x = c.apps[i]; if (!x || !confirm('Delete ' + (x.co || 'this application') + ' and all its notes? This cannot be undone.')) return; c.apps.splice(i, 1); openApp = -1; callApp = -1; }
     else if (a === 'c-openapp') { openApp = openApp === i ? -1 : i; appTab = 'ov'; editOn = false; }
+    else if (a === 'c-stage') { const x = c.apps[i]; if (!x || !STATUS.includes(v)) return; if (x.status === 'Saved' && v === 'Applied' && !x.date) x.date = todayS(); x.status = v; if (fAll !== 'All') fAll = v; }
+    else if (a === 'c-winedit') { winEdit = !winEdit; if (!winEdit) c.wins = wins(c).filter(x => (x.t || '').trim()); }
+    else if (a === 'c-winadd') wins(c).push({ g: v, t: '', u: '' });
+    else if (a === 'c-windel') wins(c).splice(+b.dataset.n, 1);
     else if (a === 'c-atab') { appTab = v; editOn = false; }
     else if (a === 'c-aedit') editOn = !editOn;
     else if (a === 'c-call') { callApp = i; openApp = i; editOn = false; window.scrollTo(0, 0); }
