@@ -54,14 +54,117 @@ function seed() {
     pay: Object.fromEntries(D.levels.map(l => [l.n, { lo: l.lo, hi: l.hi }])), ivq: {}, labs: {}
   };
 }
+// ---------- job storage ----------
+// Every job is its own record: on this device in IndexedDB, and online in households/my-household/jobs/{id}.
+// c.apps is still one normal list for the rest of this file. It is only left out of the main planner record
+// once each job is safely stored by itself. Until then the job stays in the planner record as before.
+let openApp = -1, callApp = -1;
+const JL = [], JR = new Map(); // the list, and what is known about each stored job: { s: text, u: changed at, cu: online copy, loc: on device, del }
+let jdb = null, jReady = false, jCloud = false, jPulling = false, jPushing = false, jErr = '', jT = 0, jPT = 0, jPAt = 0;
+const online = () => { try { return !!(useFirebaseSync && db); } catch (e) { return false; } };
+const jCol = () => db.collection('households').doc('my-household').collection('jobs');
+const jSettled = () => jReady && (!online() || jCloud);
+const jSafe = id => { const r = JR.get(id); return !!(r && r.loc && (!online() || r.cu)); };
+const jBusy = () => { const e = document.activeElement; return !!(e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && e.type !== 'checkbox' && e.closest('#plannerRoot')); };
+function jDraw() { const b = document.createElement('button'); b.dataset.act = 'c-noop'; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }
+const jWait = new Map(); // changes still being written to the device
+// closing the tab: keep the last edits in a place that saves instantly, and pick them up next time
+function jLeave() {
+  jFlush(); if (!jWait.size) return;
+  try { localStorage.setItem('careerPend', JSON.stringify([...jWait.keys()].map(id => { const { s, u, cu, del } = JR.get(id); return { id, s, u, cu, del }; }))); } catch (e) {}
+}
+function jPut(ids) {
+  if (!jdb || !ids.length) return;
+  try {
+    const sent = {}; ids.forEach(id => { sent[id] = JR.get(id).u; });
+    const t = jdb.transaction('jobs', 'readwrite'), o = t.objectStore('jobs');
+    ids.forEach(id => { const r = JR.get(id); o.put({ id, s: r.s, u: r.u, cu: r.cu || 0, del: r.del ? 1 : 0 }); });
+    ids.forEach(id => jWait.set(id, JR.get(id).u));
+    t.oncomplete = () => { let fresh = 0; ids.forEach(id => { if (sent[id] === jWait.get(id)) jWait.delete(id); }); ids.forEach(id => { const r = JR.get(id); if (r && !r.loc) { r.loc = 1; fresh = 1; } }); if (fresh) PL.save(); };
+    t.onerror = t.onabort = () => console.error('[career] device save failed', t.error);
+  } catch (e) { console.error('[career] device save failed', e); }
+}
+// put one stored job into the list, in place, so open jobs keep their position
+function jApply(id, rec) {
+  const at = JL.findIndex(a => a.id === id), old = JR.get(id) || {};
+  JR.set(id, { ...old, ...rec });
+  if (rec.del) { if (at >= 0) { JL.splice(at, 1); if (openApp === at) openApp = -1; else if (openApp > at) openApp--; if (callApp === at) callApp = -1; else if (callApp > at) callApp--; } }
+  else if (at >= 0) JL[at] = JSON.parse(rec.s); else JL.push(JSON.parse(rec.s));
+}
+// jobs still sitting inside the planner record (older version, or not stored by themselves yet)
+function jTake(list) {
+  list.forEach((a, n) => {
+    const u = a._u || 1, x = { ...a }; delete x._u; if (!x.id) x.id = 'a' + (Date.parse(x.date) || 1) + '-' + n;
+    const r = JR.get(x.id); if (!r || u > r.u) jApply(x.id, { s: JSON.stringify(x), u, del: 0 });
+  });
+}
+function jAttach(c) {
+  if (c.apps === JL) return;
+  jTake(arr(c.apps)); delete c.apps;
+  Object.defineProperty(c, 'apps', { value: JL, enumerable: false });
+  Object.defineProperty(c, 'toJSON', { enumerable: false, value() { jSoon(); return { ...this, apps: JL.filter(a => !jSafe(a.id)).map(a => ({ ...a, _u: (JR.get(a.id) || {}).u || Date.now() })) }; } });
+  jCloud = false; jSoon();
+}
+// go online after ms, keeping an earlier turn if one is already set
+function jLater(ms) { const at = Date.now() + ms; if (jPT && jPAt <= at) return; clearTimeout(jPT); jPAt = at; jPT = setTimeout(() => { jPT = 0; if (jCloud) jPush(); else jPull(); }, ms); }
+const jSoon = () => { if (!jT) jT = setTimeout(() => { jT = 0; jFlush(); }, 150); };
+function jFlush() {
+  if (!jReady) return;
+  const have = new Set(), ch = [];
+  JL.forEach(a => { if (!a.id) a.id = 'a' + Date.now(); have.add(a.id); const s = JSON.stringify(a), r = JR.get(a.id); if (!r || r.s !== s || r.del) { JR.set(a.id, { ...r, s, u: Date.now(), del: 0 }); ch.push(a.id); } else if (!r.loc) ch.push(a.id); });
+  JR.forEach((r, id) => { if (!have.has(id) && !r.del) { JR.set(id, { ...r, s: '', u: Date.now(), del: 1 }); ch.push(id); } });
+  jPut(ch);
+  if (online()) jLater(jCloud ? 1000 : 0);
+}
+function jFail(e) { console.error('[career] job sync failed', e.code, e.message); const m = 'Your jobs are saved on this device but not online yet (' + (e.code || e.message) + '). It will try again by itself.'; if (m !== jErr) { jErr = m; if (!jBusy()) jDraw(); } jLater(30000); }
+async function jPull() {
+  if (jPulling || !online()) return; jPulling = true;
+  try {
+    const q = await jCol().get();
+    while (jBusy()) await new Promise(r => setTimeout(r, 500)); // never move the list while you are typing
+    const seen = new Set(), put = []; let ch = 0;
+    q.forEach(d => { const x = d.data(), r = JR.get(d.id); seen.add(d.id);
+      if (!r || x.u > r.u) { jApply(d.id, { s: x.del ? '' : JSON.stringify(x.a), u: x.u, cu: x.u, del: x.del ? 1 : 0 }); put.push(d.id); ch = 1; }
+      else if (r.cu !== x.u) { r.cu = x.u; put.push(d.id); } });
+    JR.forEach((r, id) => { if (r.cu && !seen.has(id)) r.cu = 0; });
+    jCloud = true; jErr = ''; jPut(put); PL.save(); if (ch) jDraw(); jPush();
+  } catch (e) { jFail(e); } finally { jPulling = false; }
+}
+async function jPush() {
+  if (jPushing || !jCloud || !online()) return; jPushing = true;
+  try {
+    const todo = [...JR].filter(([, r]) => r.u !== r.cu).map(([id]) => id); let fresh = 0;
+    for (let i = 0; i < todo.length; i += 20) await Promise.all(todo.slice(i, i + 20).map(async id => {
+      const { s, u, del } = JR.get(id); await jCol().doc(id).set(del ? { u, del: 1 } : { u, a: JSON.parse(s) });
+      const r = JR.get(id); if (!r.cu) fresh = 1; r.cu = u; jPut([id]);
+    }));
+    if (jErr) { jErr = ''; if (!jBusy()) jDraw(); }
+    if (fresh) PL.save();
+    if ([...JR.values()].some(r => r.u !== r.cu)) jLater(1000);
+  } catch (e) { jFail(e); } finally { jPushing = false; }
+}
+(() => {
+  const go = rows => { if (jReady) return; rows.forEach(r => { const o = JR.get(r.id); if (!o || r.u >= o.u) jApply(r.id, { s: r.s, u: r.u, cu: r.cu, del: r.del, loc: 1 }); });
+    try { JSON.parse(localStorage.getItem('careerPend') || '[]').forEach(r => { const o = JR.get(r.id); if (!o || r.u > o.u) jApply(r.id, { ...r, cu: r.cu || 0, loc: 0 }); }); localStorage.removeItem('careerPend'); } catch (e) {}
+    jReady = true; jSoon(); jDraw(); };
+  const no = e => { if (!jReady) { console.warn('[career] device job storage unavailable', e); go([]); } };
+  try {
+    const q = indexedDB.open('careerJobs', 1); setTimeout(() => no('timeout'), 5000);
+    q.onupgradeneeded = () => q.result.createObjectStore('jobs', { keyPath: 'id' });
+    q.onerror = () => no(q.error);
+    q.onsuccess = () => { if (jReady) return; const d = q.result, g = d.transaction('jobs').objectStore('jobs').getAll(); g.onsuccess = () => { if (jReady) return; jdb = d; go(g.result); }; g.onerror = () => no(g.error); };
+  } catch (e) { setTimeout(() => no(e), 0); }
+})();
+document.addEventListener('visibilitychange', () => { if (document.hidden) jLeave(); });
+window.addEventListener('pagehide', jLeave);
 function ens() {
   const p = P();
   if (!p.career || !p.career.v) { p.career = seed(); PL.save(); }
-  const c = p.career;
+  const c = p.career; jAttach(c);
   // keep tasks with auto rules in step with the rest of the data
   const sc = secDate(c), apCount = c.apps.filter(applied).length;
   c.tasks.forEach(t => {
-    if (t.auto === 'apps') t.x = apCount >= t.n;
+    if (t.auto === 'apps' && jSettled()) t.x = apCount >= t.n;
     if (t.lab) t.x = !!(c.labs[t.lab] && c.labs[t.lab].done);
     if (t.sync === 'exam' && c.sec.booked && c.sec.exam) t.due = c.sec.exam;
     if (t.sync === 'target' && c.target) t.due = c.target;
@@ -94,7 +197,9 @@ function dailyItems(c, d) {
   items.push({ k: 'apps', label: 'Submit 2 to 3 qualified applications (' + n + ' today)', auto: true, done: n >= 2, sub: 'apps' });
   items.push({ k: 'doc', label: 'Write down the technical work you did today', done: !!dl.doc });
   if (pd(d).getDay() === 0) items.push({ k: 'review', label: 'Sunday weekly progress review', done: !!dl.review });
-  c.apps.forEach((a, i) => { if (a.status === 'Applied' && fuDate(a) && fuDate(a) <= d && !a.fuDone) items.push({ k: 'fu' + i, label: 'Follow up: ' + (a.co || 'application'), done: false, fu: i }); });
+  const fu = c.apps.map((a, i) => ({ a, i })).filter(x => fuDue(x.a, d)).sort((x, y) => fuDate(x.a).localeCompare(fuDate(y.a)));
+  fu.slice(0, 5).forEach(({ a, i }) => items.push({ k: 'fu' + i, label: 'Follow up: ' + (a.co || 'application'), done: false, fu: i }));
+  if (fu.length > 5) items.push({ k: 'fumore', label: (fu.length - 5) + ' more follow ups. See Applications, Follow up due', auto: true, done: false, sub: 'apps' });
   return items;
 }
 function dueTasks(c, d) {
@@ -105,7 +210,9 @@ function dueTasks(c, d) {
   return { over, today, soon };
 }
 const fuDate = a => a.fu || (a.date && a.status === 'Applied' ? addDays(a.date, 7) : '');
+const fuDue = (a, d) => !!(a.status === 'Applied' && fuDate(a) && fuDate(a) <= d && !a.fuDone);
 function logToday(c) {
+  if (!jSettled()) return;
   const d = todayS(), it = dailyItems(c, d), v = [it.filter(x => x.done).length, it.length];
   if (!c.hist[d] || c.hist[d][0] !== v[0] || c.hist[d][1] !== v[1]) { c.hist[d] = v; PL.save(); }
 }
@@ -284,9 +391,9 @@ function vSec(c) {
   return `<div class="pl-grid">${booking}${list}</div><div class="pl-grid">${scores}${res}</div><div class="pl-card"><h3>Notes</h3>${TA('career.sec.notes', 'Notes, things to review', 5)}</div>`;
 }
 
-let openApp = -1, fAll = 'All';
+let fAll = 'All', jq = '', jMax = 25;
 // Job file: everything about one application (overview, match, first call, posting, call notes)
-let appTab = 'ov', editOn = false, callApp = -1, impOpen = false, impTxt = '', impMsg = '', impDup = null;
+let appTab = 'ov', editOn = false, impOpen = false, impTxt = '', impMsg = '', impDup = null;
 const ATABS = [['ov', 'Overview'], ['match', 'Why I match'], ['call', 'First call'], ['post', 'Job posting'], ['det', 'Details and notes']];
 const LVL = [['strong', 'Strong match'], ['partial', 'Partly'], ['gap', 'Gap']];
 const NEWROW = { must: '', duties: '', watch: '', ask: '', match: { need: '', proof: '', lvl: 'strong', say: '' }, qa: { q: '', a: '' } };
@@ -294,7 +401,6 @@ const arr = x => Array.isArray(x) ? x : [];
 const nl = t => esc(t).replace(/\n/g, '<br>');
 const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
 const closed = a => ['Rejected', 'Withdrawn'].includes(a.status);
-const dataSize = () => { const { plans, ...rest } = P(); return JSON.stringify(rest).length; };
 (() => { const st = document.createElement('style'); st.textContent = `
 .cj-tabs{margin:10px 0 4px}.cj-list{margin:0;padding-left:18px;font-size:14px;line-height:1.5}.cj-list li{margin:3px 0}
 .cj-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.cj-facts div{background:var(--bg-tertiary);border-radius:12px;padding:9px 12px;font-size:14px;overflow-wrap:anywhere}.cj-facts small{display:block}.cj-facts a{color:var(--text-primary)}
@@ -302,6 +408,7 @@ const dataSize = () => { const { plans, ...rest } = P(); return JSON.stringify(r
 .cj-qa{background:var(--bg-tertiary);border-radius:12px;padding:12px 14px;margin:8px 0;line-height:1.55}.cj-qa b{display:block;margin-bottom:4px}
 .cj-ed{border:1px solid var(--border-color);border-radius:12px;padding:8px 10px;margin:8px 0}.cj-ed .pl-x{float:right}
 .cj-call{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.cj-call .cj-qa{font-size:16px}.cj-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cj-top h2{flex:1;min-width:200px;font-size:20px}
+@media(max-width:600px){.cp-app>.pl-row{flex-wrap:wrap}.cp-app .cp-appbtn{flex:1 1 100%}}
 .cj-warn{background:#f3d9d4;color:#8a2a1c;border-radius:12px;padding:9px 12px;font-size:13px}
 .cj-stage{display:flex;flex-direction:column;gap:6px;padding:4px 0 8px;border-bottom:1px solid var(--border-color)}.cj-win{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--border-color);font-size:14px;line-height:1.5}.cj-win:last-child{border-bottom:0}.cj-win div{flex:1}.cj-win small{display:block}
 .cj-wins{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.cj-page .pl-card{margin-bottom:12px}
@@ -338,7 +445,7 @@ function doImport(c, replace) {
     const st = n.status || 'Applied';
     c.apps.unshift({ id: 'a' + Date.now(), ...n, status: st, date: n.date || (st === 'Saved' ? '' : todayS()) }); openApp = 0;
   }
-  impOpen = false; impTxt = ''; impDup = null; appTab = 'ov'; editOn = false; fAll = 'All';
+  impOpen = false; impTxt = ''; impDup = null; appTab = 'ov'; editOn = false; fAll = 'All'; jq = '';
 }
 const importBox = () => `<div class="pl-card cp-form"><h3>Import a job</h3><p class="pl-empty">Paste the block Claude gives you. The whole job fills itself in.</p>
   <textarea id="cjimp" rows="7" placeholder="Paste the block here">${esc(impTxt)}</textarea>
@@ -351,22 +458,29 @@ function matchChip(c, a) {
   if (m.length) { const s = m.filter(x => x.lvl === 'strong').length, g = m.filter(x => x.lvl === 'gap').length; return `<span class="cp-chip">${s} strong${g ? ', ' + g + ' gap' + (g > 1 ? 's' : '') : ''}</span>`; }
   const jd = jdAnalyze(c, a.jd); return jd && jd.pct != null ? `<span class="cp-chip">${jd.pct}% match</span>` : '';
 }
+const jNum = a => +((a.id || '').match(/\d+/) || [0])[0];
+const jFind = a => { const w = jq.trim().toLowerCase(); return !w || [a.co, a.title, a.loc, a.work, a.req, a.notes].join(' ').toLowerCase().includes(w); };
 function vApps(c) {
-  const list = c.apps.map((a, i) => ({ a, i })).filter(x => fAll === 'All' || x.a.status === fAll).sort((x, y) => (y.a.date || '').localeCompare(x.a.date || ''));
-  const counts = STATUS.map(s => [s, c.apps.filter(a => a.status === s).length]);
-  const big = dataSize() > 700000;
+  const counts = STATUS.map(s => [s, c.apps.filter(a => a.status === s).length]), due = c.apps.filter(a => fuDue(a, todayS())).length;
   const head = `<div class="pl-card"><div class="pl-row"><h3 style="margin:0;flex:1">Applications</h3>${B('c-impopen', 'Import job', '', 'on')}${B('c-addapp', 'Add by hand')}</div>
-    <div class="pl-pills">${['All', ...STATUS].map(s => `<button class="${fAll === s ? 'on' : ''}" data-act="c-fapp" data-v="${s}">${s}${s !== 'All' ? ' ' + (counts.find(x => x[0] === s)[1]) : ' ' + c.apps.length}</button>`).join('')}</div>
+    <div class="pl-pills">${['All', ...STATUS].map(s => `<button class="${fAll === s ? 'on' : ''}" data-act="c-fapp" data-v="${s}">${s}${s !== 'All' ? ' ' + (counts.find(x => x[0] === s)[1]) : ' ' + c.apps.length}</button>`).join('')}${due || fAll === 'due' ? `<button class="${fAll === 'due' ? 'on' : ''}" data-act="c-fapp" data-v="due">Follow up due ${due}</button>` : ''}</div>
+    ${c.apps.length > 10 || jq ? `<div class="cp-form"><input id="cjq" type="search" aria-label="Search jobs" placeholder="Search by company, job title or place" value="${esc(jq)}"></div>` : ''}
     <p class="pl-empty">Your minimum is ${money(FLOOR)} a year ($26/hr). Preferred is ${money(PREF_LO)} to ${money(PREF_HI)} ($28 to $32/hr). Remote, hybrid, and on-site roles are all tracked.</p>
-    ${big ? `<p class="cj-warn">Your planner is getting close to its storage limit. Clear the saved postings from Rejected and Withdrawn jobs to free up space.</p>${B('c-shrink', 'Clear old postings')}` : ''}</div>${impOpen ? importBox() : ''}`;
+    ${jErr ? `<p class="cj-warn">${esc(jErr)}</p>` : ''}</div>${impOpen ? importBox() : ''}`;
+  return head + `<div id="cjrows">${vRows(c)}</div>`;
+}
+function vRows(c) {
+  const all = c.apps.map((a, i) => ({ a, i })).filter(x => x.i === openApp || ((fAll === 'All' || (fAll === 'due' ? fuDue(x.a, todayS()) : x.a.status === fAll)) && jFind(x.a))).sort((x, y) => (y.a.date || '').localeCompare(x.a.date || '') || jNum(y.a) - jNum(x.a));
+  const list = all.filter((x, n) => n < jMax || x.i === openApp);
   const rows = list.map(({ a, i }) => {
     const an = annual(a), top = an.hi || an.lo, flag = !top ? '' : top < FLOOR ? '<span class="cp-chip bad">below minimum</span>' : top >= PREF_LO ? '<span class="cp-chip ok">meets preferred</span>' : '<span class="cp-chip">above minimum</span>';
     const open = openApp === i;
     return `<div class="pl-card cp-app"><div class="pl-row"><button class="cp-appbtn" data-act="c-openapp" data-i="${i}"><b>${esc(a.co || 'New application')}</b><span>${esc(a.title || '')}</span></button><span class="cp-chip">${a.status}</span>${flag}${matchChip(c, a)}<button class="pl-x" data-act="c-delapp" data-i="${i}" title="Delete">×</button></div>
     ${open ? jobFile(c, a, i, an) : `<small>${a.date ? 'Applied ' + fmt(a.date) : 'Not applied yet'}${a.work ? ' · ' + esc(a.work) : ''}${fuDate(a) && a.status === 'Applied' && !a.fuDone ? ' · follow up ' + fmt(fuDate(a)) : ''}${a.ivDate ? ' · interview ' + fmt(a.ivDate) : ''}</small>`}</div>`;
-  }).join('') || '<div class="pl-card"><p class="pl-empty">No applications here yet. Use Import job, or add one by hand.</p></div>';
-  return head + rows;
+  }).join('') || `<div class="pl-card"><p class="pl-empty">${!jSettled() ? 'Loading your jobs…' : c.apps.length ? 'No jobs match.' : 'No applications here yet. Use Import job, or add one by hand.'}</p></div>`;
+  return rows + (all.length > list.length ? `<div class="pl-card"><div class="pl-row"><span>Showing ${list.length} of ${all.length}</span>${B('c-more', 'Show 25 more')}</div></div>` : '');
 }
+document.addEventListener('input', e => { if (e.target.id !== 'cjq') return; jq = e.target.value; jMax = 25; openApp = -1; const r = document.getElementById('cjrows'); if (r) r.innerHTML = vRows(ens()); });
 
 const STAGE_HELP = { Saved: 'You want to apply but have not yet.', Applied: 'You sent it and are waiting to hear back.', Screening: 'They contacted you: a first call, email or test.', Interview: 'You have an interview set up or have done one.', Offer: 'They offered you the job.', Rejected: 'They said no.', Withdrawn: 'You decided not to go forward.' };
 const stageRow = (a, i) => `<div class="cj-stage"><small>Where this job stands. Tap to move it.</small><div class="pl-pills">${STATUS.map(x => `<button class="${a.status === x ? 'on' : ''}" data-act="c-stage" data-i="${i}" data-v="${x}">${x}</button>`).join('')}</div><small>${STAGE_HELP[a.status] || ''}</small>${a.status === 'Interview' ? `<div class="cp-form pl-two"><label>Interview date<input type="date" data-p="career.apps.${i}.ivDate" data-r="1" value="${esc(a.ivDate || '')}"></label><label>Interview type${P_('career.apps.' + i + '.ivType', 'Phone, video, on-site')}</label></div>` : ''}</div>`;
@@ -523,6 +637,7 @@ const API = {
     return dashboard(c) + `<div class="cp-subs">${SUBS.map(([k, n]) => `<button class="${c.sub === k ? 'on' : ''}" data-act="c-sub" data-v="${k}">${n}</button>`).join('')}</div>` + body(c);
   },
   act(a, b) {
+    if (a === 'c-noop') return; // only redraws the page
     const c = ens(), v = b.dataset.v, i = +b.dataset.i;
     if (a === 'c-sub') { c.sub = v; callApp = -1; PL.goCareer(); }
     else if (a === 'c-lv') c.lv = +v;
@@ -543,10 +658,10 @@ const API = {
     else if (a === 'c-delscore') c.sec.scores.splice(i, 1);
     else if (a === 'c-snooze') { c.tasks[i].due = addDays(todayS(), +b.dataset.n); }
     else if (a === 'c-fudone') { c.apps[i].fuDone = b.checked; }
-    else if (a === 'c-addapp') { c.apps.unshift({ id: 'a' + Date.now(), status: 'Applied', date: todayS(), co: '', title: '', payType: 'hr' }); openApp = 0; fAll = 'All'; appTab = 'det'; editOn = false; }
+    else if (a === 'c-addapp') { c.apps.unshift({ id: 'a' + Date.now(), status: 'Applied', date: todayS(), co: '', title: '', payType: 'hr' }); openApp = 0; fAll = 'All'; jq = ''; appTab = 'det'; editOn = false; }
     else if (a === 'c-delapp') { const x = c.apps[i]; if (!x || !confirm('Delete ' + (x.co || 'this application') + ' and all its notes? This cannot be undone.')) return; c.apps.splice(i, 1); openApp = -1; callApp = -1; }
     else if (a === 'c-openapp') { openApp = openApp === i ? -1 : i; appTab = 'ov'; editOn = false; }
-    else if (a === 'c-stage') { const x = c.apps[i]; if (!x || !STATUS.includes(v)) return; if (x.status === 'Saved' && v === 'Applied' && !x.date) x.date = todayS(); x.status = v; if (fAll !== 'All') fAll = v; }
+    else if (a === 'c-stage') { const x = c.apps[i]; if (!x || !STATUS.includes(v)) return; if (x.status === 'Saved' && v === 'Applied' && !x.date) x.date = todayS(); x.status = v; if (STATUS.includes(fAll)) fAll = v; }
     else if (a === 'c-winedit') { winEdit = !winEdit; if (!winEdit) c.wins = wins(c).filter(x => (x.t || '').trim()); }
     else if (a === 'c-winadd') wins(c).push({ g: v, t: '', u: '' });
     else if (a === 'c-windel') wins(c).splice(+b.dataset.n, 1);
@@ -561,8 +676,8 @@ const API = {
     else if (a === 'c-impopen') { impOpen = !impOpen; impMsg = ''; impDup = null; if (!impOpen) impTxt = ''; }
     else if (a === 'c-impgo' || a === 'c-impyes') { const el = document.getElementById('cjimp'); impTxt = el ? el.value : impTxt; doImport(c, a === 'c-impyes'); }
     else if (a === 'c-impno') impDup = null;
-    else if (a === 'c-shrink') { const l = c.apps.filter(x => closed(x) && x.jd); if (!l.length) { alert('No saved postings to clear. Mark jobs as Rejected or Withdrawn first.'); return; } if (!confirm('Clear the full posting text from ' + l.length + ' closed job' + (l.length > 1 ? 's' : '') + '? Everything else stays.')) return; l.forEach(x => { x.jd = ''; }); }
-    else if (a === 'c-fapp') fAll = v;
+    else if (a === 'c-fapp') { fAll = v; jMax = 25; openApp = -1; }
+    else if (a === 'c-more') jMax += 25;
     else if (a === 'c-addqual') c.qual.push({ n: '', s: 'need' });
     else if (a === 'c-delqual') c.qual.splice(i, 1);
     PL.save();
